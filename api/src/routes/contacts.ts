@@ -3,6 +3,7 @@ import { query } from "../db/client.ts";
 import { authenticateToken } from "../middleware/auth.ts";
 import { jsonValidator, queryValidator } from "../utils/validate.ts";
 import { buildUpdateQuery } from "../utils/buildUpdateQuery.ts";
+import { toDateOnly } from "../utils/formatDate.ts";
 import {
   createContactSchema,
   listContactsQuerySchema,
@@ -24,6 +25,7 @@ const FIELD_MAP: Record<string, string> = {
   firstName: "first_name",
   lastName: "last_name",
   organizationId: "organization_id",
+  howWeMet: "how_we_met",
 };
 
 function toDto(contact: ContactWithShareRow | ContactRow) {
@@ -45,6 +47,10 @@ function toDto(contact: ContactWithShareRow | ContactRow) {
     notes: contact.notes,
     tags: contact.tags ?? [],
     status: contact.status ?? "all_good",
+    category: contact.category ?? "professional",
+    relationship: contact.relationship,
+    birthday: toDateOnly(contact.birthday),
+    howWeMet: contact.how_we_met,
     createdAt: contact.created_at,
     updatedAt: contact.updated_at,
     ...shareFields,
@@ -58,7 +64,7 @@ function processTags(tags: string[] | undefined): string[] {
 
 contacts.get("/", queryValidator(listContactsQuerySchema), async (c) => {
   const user = c.get("user");
-  const { page = 1, limit = 20, search, tags, status } = c.req.valid("query");
+  const { page = 1, limit = 20, search, tags, status, category } = c.req.valid("query");
   const offset = (page - 1) * limit;
 
   let countSql = `
@@ -105,6 +111,13 @@ contacts.get("/", queryValidator(listContactsQuerySchema), async (c) => {
     countSql += condition;
     dataSql += condition;
     params.push(status);
+  }
+
+  if (category) {
+    const condition = ` AND c.category = $${params.length + 1}`;
+    countSql += condition;
+    dataSql += condition;
+    params.push(category);
   }
 
   const countParams = [...params];
@@ -158,8 +171,11 @@ contacts.post("/", jsonValidator(createContactSchema), async (c) => {
   }
 
   const [created] = await query<ContactRow>(
-    `INSERT INTO contacts (first_name, last_name, email, phone, position, organization_id, notes, tags, status, user_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    `INSERT INTO contacts (
+       first_name, last_name, email, phone, position, organization_id, notes, tags, status,
+       category, relationship, birthday, how_we_met, user_id
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
      RETURNING *`,
     [
       body.firstName,
@@ -171,6 +187,10 @@ contacts.post("/", jsonValidator(createContactSchema), async (c) => {
       body.notes || null,
       processTags(body.tags),
       body.status ?? "all_good",
+      body.category ?? "professional",
+      body.relationship || null,
+      body.birthday || null,
+      body.howWeMet || null,
       user.id,
     ],
   );
@@ -233,6 +253,9 @@ contacts.put("/:id", jsonValidator(updateContactSchema), async (c) => {
   const normalizedUpdates: Record<string, unknown> = { ...updates };
   if ("tags" in updates) {
     normalizedUpdates.tags = processTags(updates.tags);
+  }
+  if ("birthday" in updates) {
+    normalizedUpdates.birthday = updates.birthday || null;
   }
   if (Object.keys(normalizedUpdates).length === 0) {
     return c.json({ message: "No valid fields to update" }, 400);

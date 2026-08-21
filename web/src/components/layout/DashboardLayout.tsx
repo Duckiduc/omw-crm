@@ -10,6 +10,8 @@ import {
   ShieldCheck,
   LogOut,
   User as UserIcon,
+  Briefcase,
+  Heart,
 } from "lucide-react";
 import {
   Sidebar,
@@ -26,32 +28,58 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
+import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
+import { useContactMode } from "@/hooks/useContactMode";
 
 const NAV_ITEMS = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/contacts", label: "Contacts", icon: Users },
-  { to: "/organizations", label: "Organizations", icon: Building2 },
-  { to: "/deals", label: "Deals", icon: DollarSign },
+  { to: "/organizations", label: "Organizations", icon: Building2, professionalOnly: true },
+  { to: "/deals", label: "Deals", icon: DollarSign, professionalOnly: true },
   { to: "/activities", label: "Activities", icon: ListChecks },
   { to: "/shared", label: "Shared Items", icon: Share2 },
 ];
 
 export function DashboardLayout({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
+  const { mode, setMode } = useContactMode();
   const location = useLocation();
+  const navItems = NAV_ITEMS.filter((item) => !item.professionalOnly || mode === "professional");
 
   return (
     <SidebarProvider>
       <Sidebar>
         <SidebarHeader>
           <div className="px-2 py-1 text-lg font-semibold">OMW CRM</div>
+          <div className="flex gap-1 px-2 pb-1">
+            <Button
+              type="button"
+              size="sm"
+              variant={mode === "professional" ? "default" : "outline"}
+              className="flex-1"
+              onClick={() => setMode("professional")}
+            >
+              <Briefcase className="size-4" />
+              Professional
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={mode === "personal" ? "default" : "outline"}
+              className="flex-1"
+              onClick={() => setMode("personal")}
+            >
+              <Heart className="size-4" />
+              Personal
+            </Button>
+          </div>
         </SidebarHeader>
         <SidebarContent>
           <SidebarGroup>
             <SidebarGroupContent>
               <SidebarMenu>
-                {NAV_ITEMS.map((item) => (
+                {navItems.map((item) => (
                   <SidebarMenuItem key={item.to}>
                     <SidebarMenuButton
                       render={<Link to={item.to} />}

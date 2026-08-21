@@ -3,6 +3,7 @@ import { pool } from "../../src/db/client.ts";
 const TABLES = [
   "activity_notes",
   "contact_notes",
+  "contact_important_dates",
   "shares",
   "activities",
   "deals",

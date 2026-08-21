@@ -8,6 +8,7 @@ export interface ListContactsParams {
   search?: string;
   tags?: string;
   status?: string;
+  category?: string;
 }
 
 function toQueryString(params: ListContactsParams): string {

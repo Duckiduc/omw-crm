@@ -11,14 +11,17 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { ContactStatusBadge, ContactStatusSelect } from "@/components/domain/ContactStatus";
+import { RelationshipBadge, RelationshipSelect } from "@/components/domain/Relationship";
 import { TagInput } from "@/components/domain/TagInput";
 import { NotesPanel } from "@/components/domain/NotesPanel";
+import { ImportantDatesPanel } from "@/components/domain/ImportantDatesPanel";
 import { LoadingPage } from "@/components/Loading";
 import { contactsApi } from "@/lib/api/contacts";
 import { organizationsApi } from "@/lib/api/organizations";
 import { contactNotesApi } from "@/lib/api/notes";
+import { contactImportantDatesApi } from "@/lib/api/contactImportantDates";
 import { useToast } from "@/hooks/useToast";
-import type { Contact } from "@/lib/types/contact";
+import type { Contact, ContactImportantDate } from "@/lib/types/contact";
 import type { Organization } from "@/lib/types/organization";
 import type { ContactNote } from "@/lib/types/note";
 
@@ -32,6 +35,9 @@ const contactFormSchema = z.object({
   notes: z.string().trim().optional(),
   tags: z.array(z.string()).optional(),
   status: z.enum(["hot", "warm", "cold", "all_good"]),
+  relationship: z.enum(["family", "friend", "partner", "acquaintance", "other"]).optional(),
+  birthday: z.string().trim().optional(),
+  howWeMet: z.string().trim().optional(),
 });
 
 type ContactFormValues = z.infer<typeof contactFormSchema>;
@@ -44,6 +50,7 @@ export default function ContactDetailPage() {
   const [contact, setContact] = useState<Contact | null>(null);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [notes, setNotes] = useState<ContactNote[]>([]);
+  const [importantDates, setImportantDates] = useState<ContactImportantDate[]>([]);
   const [isEditing, setIsEditing] = useState(false);
 
   const form = useForm<ContactFormValues>({ resolver: zodResolver(contactFormSchema) });
@@ -65,9 +72,16 @@ export default function ContactDetailPage() {
     if (res.data) setNotes(res.data.notes);
   }
 
+  async function loadImportantDates() {
+    if (!id) return;
+    const res = await contactImportantDatesApi.list(Number(id));
+    if (res.data) setImportantDates(res.data.importantDates);
+  }
+
   useEffect(() => {
     loadContact();
     loadNotes();
+    loadImportantDates();
     organizationsApi.list({ limit: 100 }).then((res) => res.data && setOrganizations(res.data.organizations));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -84,6 +98,9 @@ export default function ContactDetailPage() {
       notes: contact.notes ?? "",
       tags: contact.tags,
       status: contact.status,
+      relationship: contact.relationship ?? undefined,
+      birthday: contact.birthday ?? "",
+      howWeMet: contact.howWeMet ?? "",
     });
     setIsEditing(true);
   }
@@ -102,6 +119,8 @@ export default function ContactDetailPage() {
 
   if (!contact) return <LoadingPage />;
 
+  const isPersonal = contact.category === "personal";
+
   return (
     <div className="grid gap-6">
       <div className="flex items-center gap-2">
@@ -111,7 +130,11 @@ export default function ContactDetailPage() {
         <h1 className="text-2xl font-semibold">
           {contact.firstName} {contact.lastName}
         </h1>
-        <ContactStatusBadge status={contact.status} />
+        {isPersonal ? (
+          contact.relationship && <RelationshipBadge relationship={contact.relationship} />
+        ) : (
+          <ContactStatusBadge status={contact.status} />
+        )}
       </div>
 
       <Card>
@@ -183,65 +206,116 @@ export default function ContactDetailPage() {
                     )}
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="position"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Position</FormLabel>
-                        <FormControl>
-                          <Input {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="status"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Status</FormLabel>
-                        <FormControl>
-                          <ContactStatusSelect
-                            value={field.value}
-                            onValueChange={(v) => field.onChange(v || "all_good")}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-                <FormField
-                  control={form.control}
-                  name="organizationId"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Organization</FormLabel>
-                      <FormControl>
-                        <Select
-                          value={field.value ? String(field.value) : ""}
-                          onValueChange={(v) => field.onChange(v ? Number(v) : undefined)}
-                        >
-                          <SelectTrigger>
-                            <SelectValue placeholder="No organization" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="">No organization</SelectItem>
-                            {organizations.map((org) => (
-                              <SelectItem key={org.id} value={String(org.id)}>
-                                {org.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                {isPersonal ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-4">
+                      <FormField
+                        control={form.control}
+                        name="relationship"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Relationship</FormLabel>
+                            <FormControl>
+                              <RelationshipSelect
+                                value={field.value ?? ""}
+                                onValueChange={(v) => field.onChange(v || undefined)}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name="birthday"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Birthday</FormLabel>
+                            <FormControl>
+                              <Input type="date" {...field} />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    </div>
+                    <FormField
+                      control={form.control}
+                      name="howWeMet"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>How we met</FormLabel>
+                          <FormControl>
+                            <Input {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-4">
+                      <FormField
+                        control={form.control}
+                        name="position"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Position</FormLabel>
+                            <FormControl>
+                              <Input {...field} />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name="status"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Status</FormLabel>
+                            <FormControl>
+                              <ContactStatusSelect
+                                value={field.value}
+                                onValueChange={(v) => field.onChange(v || "all_good")}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    </div>
+                    <FormField
+                      control={form.control}
+                      name="organizationId"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Organization</FormLabel>
+                          <FormControl>
+                            <Select
+                              value={field.value ? String(field.value) : ""}
+                              onValueChange={(v) => field.onChange(v ? Number(v) : undefined)}
+                            >
+                              <SelectTrigger>
+                                <SelectValue placeholder="No organization" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="">No organization</SelectItem>
+                                {organizations.map((org) => (
+                                  <SelectItem key={org.id} value={String(org.id)}>
+                                    {org.name}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </>
+                )}
                 <FormField
                   control={form.control}
                   name="tags"
@@ -288,14 +362,29 @@ export default function ContactDetailPage() {
                 <dt className="text-muted-foreground">Phone</dt>
                 <dd>{contact.phone ?? "—"}</dd>
               </div>
-              <div>
-                <dt className="text-muted-foreground">Position</dt>
-                <dd>{contact.position ?? "—"}</dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">Organization</dt>
-                <dd>{contact.organizationName ?? "—"}</dd>
-              </div>
+              {isPersonal ? (
+                <>
+                  <div>
+                    <dt className="text-muted-foreground">Birthday</dt>
+                    <dd>{contact.birthday ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">How we met</dt>
+                    <dd>{contact.howWeMet ?? "—"}</dd>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <dt className="text-muted-foreground">Position</dt>
+                    <dd>{contact.position ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">Organization</dt>
+                    <dd>{contact.organizationName ?? "—"}</dd>
+                  </div>
+                </>
+              )}
               <div className="col-span-2">
                 <dt className="text-muted-foreground">Tags</dt>
                 <dd>{contact.tags.join(", ") || "—"}</dd>
@@ -308,6 +397,29 @@ export default function ContactDetailPage() {
           )}
         </CardContent>
       </Card>
+
+      {isPersonal && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Important Dates</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ImportantDatesPanel
+              dates={importantDates}
+              onAdd={async (label, date) => {
+                const res = await contactImportantDatesApi.create({ contactId: contact.id, label, date });
+                if (res.data) loadImportantDates();
+                return res;
+              }}
+              onDelete={async (dateId) => {
+                const res = await contactImportantDatesApi.remove(dateId);
+                if (res.data) loadImportantDates();
+                return res;
+              }}
+            />
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>

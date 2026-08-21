@@ -36,7 +36,21 @@ export interface ContactRow {
   notes: string | null;
   tags: string[];
   status: "hot" | "warm" | "cold" | "all_good";
+  category: "personal" | "professional";
+  relationship: "family" | "friend" | "partner" | "acquaintance" | "other" | null;
+  birthday: Date | null;
+  how_we_met: string | null;
   user_id: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface ContactImportantDateRow {
+  id: number;
+  contact_id: number;
+  label: string;
+  date: Date;
+  recurring: boolean;
   created_at: Date;
   updated_at: Date;
 }

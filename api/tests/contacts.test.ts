@@ -179,6 +179,57 @@ Deno.test("contacts", async (t) => {
     assertEquals(body.tags, ["alpha", "beta", "zeta"]);
   });
 
+  await t.step("category filter narrows results and defaults to professional", async () => {
+    await resetDb();
+    const { cookie } = await registerUser("owner@example.com");
+    await createContact(cookie, { firstName: "Alice" });
+    await createContact(cookie, {
+      firstName: "Mom",
+      category: "personal",
+      relationship: "family",
+      birthday: "1970-05-02",
+      howWeMet: "Born into it",
+    });
+
+    const professionalRes = await app.request("/api/contacts?category=professional", {
+      headers: { Cookie: cookie },
+    });
+    const professionalBody = await professionalRes.json();
+    assertEquals(professionalBody.pagination.total, 1);
+    assertEquals(professionalBody.contacts[0].firstName, "Alice");
+    assertEquals(professionalBody.contacts[0].category, "professional");
+
+    const personalRes = await app.request("/api/contacts?category=personal", {
+      headers: { Cookie: cookie },
+    });
+    const personalBody = await personalRes.json();
+    assertEquals(personalBody.pagination.total, 1);
+    assertEquals(personalBody.contacts[0].firstName, "Mom");
+    assertEquals(personalBody.contacts[0].relationship, "family");
+    assertEquals(personalBody.contacts[0].birthday, "1970-05-02");
+    assertEquals(personalBody.contacts[0].howWeMet, "Born into it");
+  });
+
+  await t.step("update: birthday can be set then cleared", async () => {
+    await resetDb();
+    const { cookie } = await registerUser("owner@example.com");
+    const created = await (await createContact(cookie, {
+      category: "personal",
+      relationship: "friend",
+      birthday: "1990-01-15",
+    })).json();
+    assertEquals(created.birthday, "1990-01-15");
+
+    const clearRes = await app.request(`/api/contacts/${created.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ birthday: "" }),
+    });
+    assertEquals(clearRes.status, 200);
+    const cleared = await clearRes.json();
+    assertEquals(cleared.birthday, null);
+  });
+
   await t.step("validation: missing firstName rejected", async () => {
     await resetDb();
     const { cookie } = await registerUser("owner@example.com");

@@ -29,10 +29,12 @@ import {
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ContactStatusBadge, ContactStatusSelect } from "@/components/domain/ContactStatus";
+import { RelationshipBadge, RelationshipSelect } from "@/components/domain/Relationship";
 import { TagInput } from "@/components/domain/TagInput";
 import { contactsApi } from "@/lib/api/contacts";
 import { organizationsApi } from "@/lib/api/organizations";
 import { useToast } from "@/hooks/useToast";
+import { useContactMode } from "@/hooks/useContactMode";
 import type { Contact, ContactStatus } from "@/lib/types/contact";
 import type { Organization } from "@/lib/types/organization";
 
@@ -46,26 +48,37 @@ const contactFormSchema = z.object({
   notes: z.string().trim().optional(),
   tags: z.array(z.string()).optional(),
   status: z.enum(["hot", "warm", "cold", "all_good"]),
+  category: z.enum(["personal", "professional"]),
+  relationship: z.enum(["family", "friend", "partner", "acquaintance", "other"]).optional(),
+  birthday: z.string().trim().optional(),
+  howWeMet: z.string().trim().optional(),
 });
 
 type ContactFormValues = z.infer<typeof contactFormSchema>;
 
-const EMPTY_FORM: ContactFormValues = {
-  firstName: "",
-  lastName: "",
-  email: "",
-  phone: "",
-  position: "",
-  organizationId: undefined,
-  notes: "",
-  tags: [],
-  status: "all_good",
-};
+function emptyForm(category: "personal" | "professional"): ContactFormValues {
+  return {
+    firstName: "",
+    lastName: "",
+    email: "",
+    phone: "",
+    position: "",
+    organizationId: undefined,
+    notes: "",
+    tags: [],
+    status: "all_good",
+    category,
+    relationship: undefined,
+    birthday: "",
+    howWeMet: "",
+  };
+}
 
 export default function ContactsPage() {
   const { showToast } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
+  const { mode } = useContactMode();
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -81,12 +94,18 @@ export default function ContactsPage() {
 
   const form = useForm<ContactFormValues>({
     resolver: zodResolver(contactFormSchema),
-    defaultValues: EMPTY_FORM,
+    defaultValues: emptyForm(mode),
   });
 
   const loadContacts = useCallback(async () => {
     setIsLoading(true);
-    const res = await contactsApi.list({ page, limit: 20, search, status: status || undefined });
+    const res = await contactsApi.list({
+      page,
+      limit: 20,
+      search,
+      status: status || undefined,
+      category: mode,
+    });
     if (res.data) {
       setContacts(res.data.contacts);
       setTotalPages(res.data.pagination.totalPages);
@@ -94,7 +113,11 @@ export default function ContactsPage() {
       showToast(res.error ?? "Failed to load contacts", "error");
     }
     setIsLoading(false);
-  }, [page, search, status, showToast]);
+  }, [page, search, status, mode, showToast]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [mode]);
 
   useEffect(() => {
     loadContacts();
@@ -116,7 +139,7 @@ export default function ContactsPage() {
 
   function openCreateDialog() {
     setEditingContact(null);
-    form.reset(EMPTY_FORM);
+    form.reset(emptyForm(mode));
     setDialogOpen(true);
   }
 
@@ -132,6 +155,10 @@ export default function ContactsPage() {
       notes: contact.notes ?? "",
       tags: contact.tags,
       status: contact.status,
+      category: contact.category,
+      relationship: contact.relationship ?? undefined,
+      birthday: contact.birthday ?? "",
+      howWeMet: contact.howWeMet ?? "",
     });
     setDialogOpen(true);
   }
@@ -161,10 +188,13 @@ export default function ContactsPage() {
     }
   }
 
+  const formCategory = form.watch("category");
+  const isPersonalForm = formCategory === "personal";
+
   return (
     <div className="grid gap-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Contacts</h1>
+        <h1 className="text-2xl font-semibold">{mode === "personal" ? "Personal Contacts" : "Contacts"}</h1>
         <Button onClick={openCreateDialog}>
           <Plus /> Add contact
         </Button>
@@ -183,15 +213,17 @@ export default function ContactsPage() {
             className="pl-8"
           />
         </div>
-        <div className="w-40">
-          <ContactStatusSelect
-            value={status}
-            onValueChange={(v) => {
-              setPage(1);
-              setStatus(v);
-            }}
-          />
-        </div>
+        {mode === "professional" && (
+          <div className="w-40">
+            <ContactStatusSelect
+              value={status}
+              onValueChange={(v) => {
+                setPage(1);
+                setStatus(v);
+              }}
+            />
+          </div>
+        )}
       </div>
 
       <Card>
@@ -211,8 +243,17 @@ export default function ContactsPage() {
                   <TableHead>Name</TableHead>
                   <TableHead>Email</TableHead>
                   <TableHead>Phone</TableHead>
-                  <TableHead>Organization</TableHead>
-                  <TableHead>Status</TableHead>
+                  {mode === "personal" ? (
+                    <>
+                      <TableHead>Relationship</TableHead>
+                      <TableHead>Birthday</TableHead>
+                    </>
+                  ) : (
+                    <>
+                      <TableHead>Organization</TableHead>
+                      <TableHead>Status</TableHead>
+                    </>
+                  )}
                   <TableHead>Tags</TableHead>
                   <TableHead className="w-20" />
                 </TableRow>
@@ -229,10 +270,25 @@ export default function ContactsPage() {
                     </TableCell>
                     <TableCell>{contact.email ?? "—"}</TableCell>
                     <TableCell>{contact.phone ?? "—"}</TableCell>
-                    <TableCell>{contact.organizationName ?? "—"}</TableCell>
-                    <TableCell>
-                      <ContactStatusBadge status={contact.status} />
-                    </TableCell>
+                    {mode === "personal" ? (
+                      <>
+                        <TableCell>
+                          {contact.relationship ? (
+                            <RelationshipBadge relationship={contact.relationship} />
+                          ) : (
+                            "—"
+                          )}
+                        </TableCell>
+                        <TableCell>{contact.birthday ?? "—"}</TableCell>
+                      </>
+                    ) : (
+                      <>
+                        <TableCell>{contact.organizationName ?? "—"}</TableCell>
+                        <TableCell>
+                          <ContactStatusBadge status={contact.status} />
+                        </TableCell>
+                      </>
+                    )}
                     <TableCell className="text-muted-foreground text-xs">
                       {contact.tags.join(", ") || "—"}
                     </TableCell>
@@ -342,58 +398,20 @@ export default function ContactsPage() {
                   )}
                 />
               </div>
-              <div className="grid grid-cols-2 gap-4">
-                <FormField
-                  control={form.control}
-                  name="position"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Position</FormLabel>
-                      <FormControl>
-                        <Input {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="status"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Status</FormLabel>
-                      <FormControl>
-                        <ContactStatusSelect
-                          value={field.value}
-                          onValueChange={(v) => field.onChange(v || "all_good")}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
               <FormField
                 control={form.control}
-                name="organizationId"
+                name="category"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Organization</FormLabel>
+                    <FormLabel>Contact type</FormLabel>
                     <FormControl>
-                      <Select
-                        value={field.value ? String(field.value) : ""}
-                        onValueChange={(v) => field.onChange(v ? Number(v) : undefined)}
-                      >
+                      <Select value={field.value} onValueChange={field.onChange}>
                         <SelectTrigger>
-                          <SelectValue placeholder="No organization" />
+                          <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="">No organization</SelectItem>
-                          {organizations.map((org) => (
-                            <SelectItem key={org.id} value={String(org.id)}>
-                              {org.name}
-                            </SelectItem>
-                          ))}
+                          <SelectItem value="professional">Professional</SelectItem>
+                          <SelectItem value="personal">Personal</SelectItem>
                         </SelectContent>
                       </Select>
                     </FormControl>
@@ -401,6 +419,116 @@ export default function ContactsPage() {
                   </FormItem>
                 )}
               />
+              {isPersonalForm ? (
+                <>
+                  <div className="grid grid-cols-2 gap-4">
+                    <FormField
+                      control={form.control}
+                      name="relationship"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Relationship</FormLabel>
+                          <FormControl>
+                            <RelationshipSelect
+                              value={field.value ?? ""}
+                              onValueChange={(v) => field.onChange(v || undefined)}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="birthday"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Birthday</FormLabel>
+                          <FormControl>
+                            <Input type="date" {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                  <FormField
+                    control={form.control}
+                    name="howWeMet"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>How we met</FormLabel>
+                        <FormControl>
+                          <Input {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-4">
+                    <FormField
+                      control={form.control}
+                      name="position"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Position</FormLabel>
+                          <FormControl>
+                            <Input {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="status"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Status</FormLabel>
+                          <FormControl>
+                            <ContactStatusSelect
+                              value={field.value}
+                              onValueChange={(v) => field.onChange(v || "all_good")}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                  <FormField
+                    control={form.control}
+                    name="organizationId"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Organization</FormLabel>
+                        <FormControl>
+                          <Select
+                            value={field.value ? String(field.value) : ""}
+                            onValueChange={(v) => field.onChange(v ? Number(v) : undefined)}
+                          >
+                            <SelectTrigger>
+                              <SelectValue placeholder="No organization" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="">No organization</SelectItem>
+                              {organizations.map((org) => (
+                                <SelectItem key={org.id} value={String(org.id)}>
+                                  {org.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </>
+              )}
               <FormField
                 control={form.control}
                 name="tags"

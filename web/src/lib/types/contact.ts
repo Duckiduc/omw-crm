@@ -1,4 +1,6 @@
 export type ContactStatus = "hot" | "warm" | "cold" | "all_good";
+export type ContactCategory = "personal" | "professional";
+export type ContactRelationship = "family" | "friend" | "partner" | "acquaintance" | "other";
 
 export interface Contact {
   id: number;
@@ -12,6 +14,10 @@ export interface Contact {
   notes: string | null;
   tags: string[];
   status: ContactStatus;
+  category: ContactCategory;
+  relationship: ContactRelationship | null;
+  birthday: string | null;
+  howWeMet: string | null;
   isSharedWithMe?: boolean;
   permission?: "read" | "write";
   createdAt: string;
@@ -28,4 +34,22 @@ export interface ContactFormValues {
   notes?: string;
   tags?: string[];
   status?: ContactStatus;
+  category?: ContactCategory;
+  relationship?: ContactRelationship;
+  birthday?: string;
+  howWeMet?: string;
+}
+
+export interface ContactImportantDate {
+  id: number;
+  contactId: number;
+  label: string;
+  date: string;
+  recurring: boolean;
+  createdAt: string;
+}
+
+export interface UpcomingContactImportantDate extends ContactImportantDate {
+  contactName: string;
+  nextOccurrence: string;
 }

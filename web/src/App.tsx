@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ToastProvider } from "@/contexts/ToastContext";
 import { AuthProvider } from "@/contexts/AuthContext";
+import { ContactModeProvider } from "@/contexts/ContactModeContext";
 import { useAuth } from "@/hooks/useAuth";
 import { LoadingPage } from "@/components/Loading";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
@@ -68,9 +69,11 @@ export default function App() {
     <ErrorBoundary>
       <ToastProvider>
         <AuthProvider>
-          <BrowserRouter>
-            <AppRoutes />
-          </BrowserRouter>
+          <ContactModeProvider>
+            <BrowserRouter>
+              <AppRoutes />
+            </BrowserRouter>
+          </ContactModeProvider>
         </AuthProvider>
       </ToastProvider>
     </ErrorBoundary>

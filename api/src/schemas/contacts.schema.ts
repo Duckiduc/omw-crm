@@ -1,6 +1,14 @@
 import { z } from "zod";
 
 export const contactStatusEnum = z.enum(["hot", "warm", "cold", "all_good"]);
+export const contactCategoryEnum = z.enum(["personal", "professional"]);
+export const contactRelationshipEnum = z.enum([
+  "family",
+  "friend",
+  "partner",
+  "acquaintance",
+  "other",
+]);
 
 export const listContactsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).optional(),
@@ -8,9 +16,11 @@ export const listContactsQuerySchema = z.object({
   search: z.string().trim().optional(),
   tags: z.string().trim().optional(),
   status: contactStatusEnum.optional(),
+  category: contactCategoryEnum.optional(),
 });
 
 const email = z.string().trim().toLowerCase().email().optional().or(z.literal(""));
+const birthday = z.string().trim().date().optional().or(z.literal(""));
 
 export const createContactSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required"),
@@ -22,6 +32,10 @@ export const createContactSchema = z.object({
   notes: z.string().trim().optional(),
   tags: z.array(z.string()).optional(),
   status: contactStatusEnum.optional(),
+  category: contactCategoryEnum.optional(),
+  relationship: contactRelationshipEnum.optional(),
+  birthday,
+  howWeMet: z.string().trim().optional(),
 });
 
 export const updateContactSchema = z.object({
@@ -34,4 +48,8 @@ export const updateContactSchema = z.object({
   notes: z.string().trim().optional(),
   tags: z.array(z.string()).optional(),
   status: contactStatusEnum.optional(),
+  category: contactCategoryEnum.optional(),
+  relationship: contactRelationshipEnum.optional(),
+  birthday,
+  howWeMet: z.string().trim().optional(),
 });
