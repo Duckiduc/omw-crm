@@ -1,50 +1,54 @@
 # OMW CRM - Personal/Professional CRM System
 
-A modern, minimalist CRM system built with React.js, Node.js, and PostgreSQL. Perfect for managing contacts, companies, deals, activities, and detailed relationship tracking.
+A modern, minimalist CRM system built with Deno, Hono, React, and PostgreSQL. Perfect for managing contacts, organizations, deals, activities, and detailed relationship tracking.
 
 ## 🚀 Features
 
 ### Core CRM Functionality
 
 - **Contacts Management**: Store detailed contact information with custom tags
-- **Companies Management**: Track company relationships and details
-- **Deals Pipeline**: Manage deals through customizable stages
+- **Organizations Management**: Track organization relationships and details
+- **Deals Pipeline**: Manage deals through customizable stages, including a kanban board view
 - **Activities**: Track calls, emails, meetings, notes, and tasks
-- **Contact Notes**: Detailed timestamped notes for comprehensive contact history
+- **Contact & Activity Notes**: Detailed timestamped notes for comprehensive history
+- **Sharing**: Share contacts, deals, and activities with other users (read or read/write)
+- **Admin Panel**: User management and system settings for admins
 
 ### Advanced Features
 
 - **Custom Tags**: Flexible tagging system for contacts
-- **Contact Detail Pages**: 360-degree view of each contact with full history
+- **Contact & Activity Detail Pages**: Full history view with inline notes
 - **Search & Filtering**: Powerful search across all data including tags
-- **Background vs Notes**: Separate background information from timestamped notes
-- **Authentication**: Secure JWT-based authentication system
+- **Authentication**: httpOnly-cookie JWT authentication
 - **Responsive Design**: Works great on desktop and mobile
 
 ## Tech Stack
 
-### Frontend
+This app runs entirely on **Deno** — one runtime, no Node.js required — as a single Deno workspace with two members that ship as **one unified process in production** (same-origin, no CORS):
 
-- **React 19** with TypeScript
-- **Vite** for fast development and building
-- **Tailwind CSS v4** for styling
-- **React Router DOM** for navigation
-- **Lucide React** for icons
+### Backend (`api/`)
 
-### Backend
-
-- **Node.js** with Express.js
-- **PostgreSQL** database
-- **JWT** for authentication
+- **Deno** + **Hono** web framework
+- **PostgreSQL** via `@db/postgres` (Deno-native driver)
+- **Zod** for request validation
+- **JWT** (httpOnly cookies) for authentication
 - **bcryptjs** for password hashing
-- **CORS** and **Helmet** for security
+
+### Frontend (`web/`)
+
+- **React 19** with TypeScript, run via Deno's npm compatibility layer
+- **Vite** for fast development and building
+- **shadcn/ui** (built on Base UI) + **Tailwind CSS v4** for styling
+- **react-router-dom** for navigation
+- **react-hook-form** + **zod** for forms
+- **Lucide React** for icons
 
 ## Getting Started
 
 ### Prerequisites
 
-- Node.js 18+ and npm
-- PostgreSQL database
+- [Deno](https://deno.com) 2.x
+- PostgreSQL (locally installed, or via Docker — see below)
 
 ### Installation
 
@@ -55,235 +59,148 @@ A modern, minimalist CRM system built with React.js, Node.js, and PostgreSQL. Pe
    cd omw-crm
    ```
 
-2. **Backend Setup**
+2. **Start Postgres**
+
+   Either install PostgreSQL locally and create a database, or run it via Docker:
 
    ```bash
-   cd backend
-   npm install
+   docker-compose -f docker-compose.dev.yml up -d
    ```
 
-   Create a `.env` file in the backend directory:
-
-   ```env
-   PORT=3001
-   JWT_SECRET=your-jwt-secret-key-here
-   DB_HOST=localhost
-   DB_PORT=5432
-   DB_NAME=omw_crm
-   DB_USER=postgres
-   DB_PASSWORD=your-password
-   ```
-
-   Run database migrations:
+3. **Configure environment variables**
 
    ```bash
-   npm run migrate
+   cp api/.env.example api/.env
+   cp web/.env.example web/.env
    ```
 
-   **⚠️ Important for Fresh Installations:**
-   When setting up on a new computer, you **MUST** run the migration to create all database tables, including the new contact notes and tags features.
+   Edit `api/.env` to match your database credentials and set a real `JWT_SECRET`.
 
-   Start the backend server:
+4. **Install dependencies**
 
    ```bash
-   npm start
+   deno install
    ```
 
-3. **Frontend Setup**
+   This resolves dependencies for the whole workspace (both `api/` and `web/`).
+
+5. **Run database migrations**
 
    ```bash
-   cd ../frontend
-   npm install
+   cd api && deno task migrate
    ```
 
-   Create a `.env` file in the frontend directory:
-
-   ```env
-   VITE_API_URL=http://localhost:3001/api
-   ```
-
-   Start the development server:
+6. **Bootstrap the default admin user**
 
    ```bash
-   npm run dev
+   deno task seed:admin
    ```
 
-4. **Access the Application**
-   - Frontend: http://localhost:5173 (or the port shown in terminal)
-   - Backend API: http://localhost:3001
+   In development this prints a one-time random password — copy it immediately, it's shown only once. (In production, set `ADMIN_BOOTSTRAP_PASSWORD` beforehand instead — see [DOCKER.md](DOCKER.md).)
+
+7. **Start the dev servers**
+
+   In two terminals (or `make dev` from the repo root to run both at once):
+
+   ```bash
+   cd api && deno task dev     # Hono API on :3003
+   cd web && deno task dev     # Vite dev server on :5174, proxies /api to the API
+   ```
+
+8. **Access the application**
+
+   Open http://localhost:5174 and log in with the admin credentials from step 6.
 
 ## Project Structure
 
 ```
 omw-crm/
-├── backend/
+├── deno.json          # workspace root (api + web)
+├── api/                # Hono backend
 │   ├── src/
+│   │   ├── routes/     # one file per resource
+│   │   ├── schemas/    # zod validation schemas
 │   │   ├── middleware/
-│   │   ├── routes/
-│   │   ├── migrations/
-│   │   └── server.js
-│   ├── package.json
-│   └── .env
-└── frontend/
-    ├── src/
-    │   ├── components/
-    │   ├── contexts/
-    │   ├── hooks/
-    │   ├── lib/
-    │   ├── pages/
-    │   └── App.tsx
-    ├── package.json
-    └── .env
+│   │   ├── db/          # client, migrations, migration runner, admin bootstrap
+│   │   └── types/
+│   └── tests/           # deno test suite, run against a real Postgres DB
+└── web/                # Vite/React/shadcn frontend
+    └── src/
+        ├── pages/
+        ├── components/
+        │   ├── ui/       # shadcn-generated primitives
+        │   └── domain/   # app-specific components
+        ├── contexts/
+        ├── hooks/
+        └── lib/
+            ├── api/       # one client module per resource
+            └── types/
 ```
 
 ## Usage
 
 ### First Time Setup
 
-1. **Register an Account**: Visit the registration page to create your admin account
-2. **Login**: Use your credentials to access the CRM dashboard
-3. **Add Companies**: Start by adding the companies you work with
-4. **Add Contacts**: Create contact records and associate them with companies
-5. **Create Deals**: Track sales opportunities through your pipeline
-6. **Monitor Dashboard**: View overview metrics and upcoming activities
+1. **Log in** with the default admin account created during `seed:admin` (or register a new account, if registration is enabled).
+2. **Add Organizations**: Start by adding the organizations you work with.
+3. **Add Contacts**: Create contact records and associate them with organizations.
+4. **Create Deals**: Track sales opportunities through your pipeline.
+5. **Monitor Dashboard**: View overview metrics and upcoming activities.
 
 ### Key Workflows
 
-**Managing Contacts:**
+**Managing Contacts**: search, filter by tags/status, view full history (with notes) on the contact detail page.
 
-- Use the search functionality to quickly find contacts
-- Filter by company or other criteria
-- Export contact information when needed
+**Deal Management**: create deals with values, stages, and close dates; view them as a kanban board grouped by stage.
 
-**Deal Management:**
+**Sharing**: share a contact, deal, or activity with another user directly from its row — grant read-only or read/write access. See everything shared with or by you under "Shared Items".
 
-- Create deals with estimated values and close dates
-- Move deals through different stages
-- Associate deals with specific contacts and companies
+**Admin Panel** (admin users only): manage users and roles, and toggle system settings like registration and user limits.
 
-**Company Profiles:**
+## API
 
-- Maintain detailed company information
-- Track all contacts within each organization
-- View company-specific deals and activities
+All endpoints are mounted under `/api`. Resources: `auth`, `contacts`, `organizations`, `deals` (plus `/deals/stages` and `/deals/by-stage`), `activities` (plus `/activities/upcoming` and `PATCH /activities/:id/toggle-complete`), `contact-notes`, `activity-notes`, `admin` (admin-only), `shares`.
 
-## API Endpoints
-
-### Authentication
-
-- `POST /api/auth/login` - User login
-- `POST /api/auth/register` - User registration
-- `GET /api/auth/me` - Get current user
-
-### Contacts
-
-- `GET /api/contacts` - List contacts with pagination/search
-- `POST /api/contacts` - Create new contact
-- `GET /api/contacts/:id` - Get contact details
-- `PUT /api/contacts/:id` - Update contact
-- `DELETE /api/contacts/:id` - Delete contact
-
-### Companies
-
-- `GET /api/companies` - List companies with pagination/search
-- `POST /api/companies` - Create new company
-- `GET /api/companies/:id` - Get company details
-- `PUT /api/companies/:id` - Update company
-- `DELETE /api/companies/:id` - Delete company
-
-### Deals
-
-- `GET /api/deals` - List deals with filters
-- `POST /api/deals` - Create new deal
-- `GET /api/deals/:id` - Get deal details
-- `PUT /api/deals/:id` - Update deal
-- `DELETE /api/deals/:id` - Delete deal
-- `GET /api/deals/stages` - Get available deal stages
-
-### Activities
-
-- `GET /api/activities` - List activities
-- `POST /api/activities` - Create new activity
-- `GET /api/activities/upcoming` - Get upcoming activities
+Auth is via an httpOnly `token` cookie set on login/register — the frontend's API client always sends `credentials: "include"`.
 
 ## Database Schema
 
-The system uses PostgreSQL with the following main tables:
+PostgreSQL, main tables:
 
-- **users** - User accounts and authentication
-- **companies** - Company profiles and information
-- **contacts** - Individual contact records
-- **deals** - Sales opportunities and pipeline
-- **deal_stages** - Configurable deal pipeline stages
-- **activities** - Tasks, meetings, and other activities
+- **users** — accounts, authentication, roles
+- **organizations** — organization profiles
+- **contacts** — individual contact records
+- **deals** / **deal_stages** — sales pipeline
+- **activities** — tasks, meetings, calls, etc.
+- **contact_notes** / **activity_notes** — timestamped notes
+- **shares** — cross-user sharing grants
+- **system_settings** — admin-configurable app settings
 
 ## Security Features
 
-- **HTTP-only Cookies**: Secure session management using HTTP-only cookies (prevents XSS)
-- **JWT Authentication**: Industry-standard JSON Web Tokens
-- **Password Hashing**: bcryptjs with salt rounds for secure password storage
-- **CORS Configuration**: Properly configured cross-origin requests
-- **Helmet.js**: Security headers and best practices
-- **Rate Limiting**: Protection against brute force attacks
-- **Input Validation**: Server-side validation and sanitization
-
-## Customization
-
-The system is designed to be easily customizable:
-
-- **Deal Stages**: Modify the deal stages in the database to match your sales process
-- **Styling**: Update Tailwind CSS classes for custom branding
-- **Fields**: Add custom fields to any entity through database migrations
-- **Integrations**: Extend the API to connect with other tools
+- **httpOnly cookies** for JWT storage (same-origin, `SameSite=strict`)
+- **bcryptjs** password hashing
+- **Zod** request validation on every route
+- **Rate limiting** (in-memory, per-IP)
+- **Secure headers** via Hono's `secureHeaders()`
+- Ownership and share-permission checks on every resource (read vs. write shares are enforced server-side, not just hidden in the UI)
 
 ## Development
 
-### Running in Development Mode
-
-Both frontend and backend support hot reloading during development:
-
 ```bash
-# Backend (with nodemon)
-cd backend
-npm run dev
+# Backend tests (against a real Postgres test DB)
+cd api && deno task test
 
-# Frontend (with Vite)
-cd frontend
-npm run dev
+# Type-check
+deno check src/main.tsx   # from web/
+deno check src/main.ts    # from api/
+
+# Production build (frontend)
+cd web && deno task build
 ```
 
-### Building for Production
-
-```bash
-# Frontend build
-cd frontend
-npm run build
-
-# Backend runs directly with Node.js
-cd backend
-npm start
-```
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
+See [DOCKER.md](DOCKER.md) for containerized production deployment.
 
 ## License
 
 This project is intended for personal/professional use. Please ensure you have the necessary rights before using in commercial applications.
-
-## Support
-
-For questions or issues:
-
-1. Check the existing documentation
-2. Review the code comments
-3. Create an issue with detailed information about the problem
-
----
-
-**Note**: This is a personal/professional CRM system designed for individual use or small teams. It provides essential CRM functionality with a clean, minimalist interface.

@@ -1,0 +1,27 @@
+# Dependencies (Deno workspace, hoisted to the root)
+node_modules/
+
+# Environment files (keep .env.example tracked)
+.env
+.env.local
+.env.test
+.env.production
+.env.*.local
+
+# Build output
+web/dist/
+web/dist-ssr/
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.local
+
+# Logs
+*.log
+npm-debug.log*
+
+# DB backups (from `make backup-db`)
+backup.sql

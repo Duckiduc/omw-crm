@@ -1,49 +1,35 @@
 #!/bin/bash
+set -e
 
 echo "🚀 Setting up OMW CRM Project..."
 
-# Check if Node.js is installed
-if ! command -v node &> /dev/null; then
-    echo "❌ Node.js is not installed. Please install Node.js first."
+if ! command -v deno &> /dev/null; then
+    echo "❌ Deno is not installed. Install it from https://deno.com first."
     exit 1
 fi
 
-# Check if PostgreSQL is installed and running
 if ! command -v psql &> /dev/null; then
-    echo "❌ PostgreSQL is not installed. Please install PostgreSQL first."
-    exit 1
+    echo "⚠️  psql not found locally. You can still run Postgres via Docker:"
+    echo "   docker-compose -f docker-compose.dev.yml up -d"
 fi
 
-echo "📋 Installing dependencies..."
+echo "📋 Installing dependencies for the whole workspace (api/ + web/)..."
+deno install
 
-# Install backend dependencies
-echo "🔧 Installing backend dependencies..."
-cd backend
-npm install
-
-# Install frontend dependencies
-echo "🎨 Installing frontend dependencies..."
-cd ../frontend
-npm install
-
+echo ""
 echo "✅ Dependencies installed successfully!"
-
-echo "🗄️ Database setup..."
-echo "Please make sure:"
-echo "1. PostgreSQL is running"
-echo "2. You have created a database (e.g., 'omw_crm')"
-echo "3. You have set up your .env file in the backend directory"
 echo ""
-echo "Example .env file:"
-echo "DATABASE_URL=postgresql://username:password@localhost:5432/omw_crm"
-echo "JWT_SECRET=your-super-secure-jwt-secret-here"
-echo "PORT=3002"
+echo "🗄️ Database setup:"
+echo "1. Make sure PostgreSQL is running (locally, or via:"
+echo "   docker-compose -f docker-compose.dev.yml up -d)"
+echo "2. Create a database (e.g. 'omw_crm')"
+echo "3. Configure api/.env (copy from api/.env.example) and web/.env (from web/.env.example)"
 echo ""
-echo "After setting up your .env file, run:"
-echo "cd backend && npm run migrate"
+echo "Then run migrations and bootstrap the admin user:"
+echo "  cd api && deno task migrate && deno task seed:admin"
 echo ""
-echo "Then start the servers:"
-echo "Backend: cd backend && npm run dev"
-echo "Frontend: cd frontend && npm run dev"
+echo "Then start the dev servers (two terminals, or 'make dev' from the repo root):"
+echo "  cd api && deno task dev     # Hono API"
+echo "  cd web && deno task dev     # Vite dev server"
 echo ""
-echo "🎉 Setup complete! Your CRM will be available at http://localhost:5174"
+echo "🎉 Setup complete! Once both are running, open http://localhost:5174"

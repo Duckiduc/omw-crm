@@ -19,17 +19,17 @@ services:
       timeout: 5s
       retries: 5
 
-  # Backend API
-  backend:
+  # Unified app: Hono API + built React/shadcn frontend, one process, one port.
+  app:
     build:
-      context: ./backend
+      context: .
       dockerfile: Dockerfile
-    container_name: omw-crm-backend
+    container_name: omw-crm-app
     restart: unless-stopped
     ports:
       - "3002:3002"
     environment:
-      NODE_ENV: production
+      ENVIRONMENT: production
       PORT: 3002
       DB_HOST: db
       DB_PORT: 5432
@@ -38,39 +38,14 @@ services:
       DB_PASSWORD: postgres
       JWT_SECRET: your-super-secret-jwt-key-change-this-in-production-please
       JWT_EXPIRES_IN: 7d
-      FRONTEND_URL: http://localhost:3000
-      # Comma-separated list of allowed origins for CORS. Example:
-      # CORS_ORIGINS: "http://localhost:3000,http://localhost:5173"
-      CORS_ORIGINS: "http://localhost:3000,http://localhost:5173"
+      # Required in production — the admin bootstrap refuses to generate a
+      # random password silently; set this before first run.
+      ADMIN_BOOTSTRAP_PASSWORD: change-me-before-first-run
     depends_on:
       db:
         condition: service_healthy
-    volumes:
-      - ./backend:/app
-      - /app/node_modules
     healthcheck:
-      test: ["CMD", "node", "healthcheck.js"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # Frontend Application
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-      args:
-        # Override environment detection for Docker deployment
-        VITE_CONFIG_ENV: docker
-        VITE_API_URL: http://localhost:3002/api
-    container_name: omw-crm-frontend
-    restart: unless-stopped
-    ports:
-      - "3000:80"
-    depends_on:
-      - backend
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:80"]
+      test: ["CMD", "deno", "eval", "try { const r = await fetch('http://localhost:3002/health'); Deno.exit(r.ok ? 0 : 1); } catch { Deno.exit(1); }"]
       interval: 30s
       timeout: 10s
       retries: 3
