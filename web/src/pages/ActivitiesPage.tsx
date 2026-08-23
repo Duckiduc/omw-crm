@@ -17,6 +17,7 @@ import {
   Share2,
 } from "lucide-react";
 import { ShareModal } from "@/components/domain/ShareModal";
+import { DatePicker } from "@/components/domain/DatePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -45,6 +46,7 @@ import { contactsApi } from "@/lib/api/contacts";
 import { organizationsApi } from "@/lib/api/organizations";
 import { dealsApi } from "@/lib/api/deals";
 import { useToast } from "@/hooks/useToast";
+import { useConfirm } from "@/hooks/useConfirm";
 import { cn } from "@/lib/utils";
 import type { Activity, ActivityType } from "@/lib/types/activity";
 import type { Contact } from "@/lib/types/contact";
@@ -91,6 +93,7 @@ const EMPTY_FORM: ActivityFormValues = {
 
 export default function ActivitiesPage() {
   const { showToast } = useToast();
+  const confirm = useConfirm();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -191,7 +194,7 @@ export default function ActivitiesPage() {
   }
 
   async function handleDelete(activity: Activity) {
-    if (!confirm(`Delete "${activity.subject}"?`)) return;
+    if (!(await confirm(`Delete "${activity.subject}"?`))) return;
     const res = await activitiesApi.remove(activity.id);
     if (res.data) {
       showToast("Activity deleted", "success");
@@ -388,7 +391,7 @@ export default function ActivitiesPage() {
                     <FormItem>
                       <FormLabel>Due date</FormLabel>
                       <FormControl>
-                        <Input type="date" {...field} />
+                        <DatePicker value={field.value ?? ""} onChange={field.onChange} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>

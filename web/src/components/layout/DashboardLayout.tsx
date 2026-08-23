@@ -28,9 +28,10 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
-import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAuth } from "@/hooks/useAuth";
 import { useContactMode } from "@/hooks/useContactMode";
+import type { ContactMode } from "@/contexts/ContactModeContext";
 
 const NAV_ITEMS = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -52,27 +53,27 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
       <Sidebar>
         <SidebarHeader>
           <div className="px-2 py-1 text-lg font-semibold">OMW CRM</div>
-          <div className="flex gap-1 px-2 pb-1">
-            <Button
-              type="button"
-              size="sm"
-              variant={mode === "professional" ? "default" : "outline"}
-              className="flex-1"
-              onClick={() => setMode("professional")}
+          <div className="px-2 pb-1">
+            <ToggleGroup
+              value={[mode]}
+              onValueChange={(values: string[]) => values[0] && setMode(values[0] as ContactMode)}
+              className="grid w-full grid-cols-2 gap-0.5 rounded-lg bg-muted p-0.5"
             >
-              <Briefcase className="size-4" />
-              Professional
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={mode === "personal" ? "default" : "outline"}
-              className="flex-1"
-              onClick={() => setMode("personal")}
-            >
-              <Heart className="size-4" />
-              Personal
-            </Button>
+              <ToggleGroupItem
+                value="professional"
+                className="rounded-md text-muted-foreground data-pressed:bg-background data-pressed:text-foreground data-pressed:shadow-sm"
+              >
+                <Briefcase className="size-4" />
+                Professional
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="personal"
+                className="rounded-md text-muted-foreground data-pressed:bg-background data-pressed:text-foreground data-pressed:shadow-sm"
+              >
+                <Heart className="size-4" />
+                Personal
+              </ToggleGroupItem>
+            </ToggleGroup>
           </div>
         </SidebarHeader>
         <SidebarContent>

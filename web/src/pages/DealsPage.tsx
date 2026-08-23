@@ -5,6 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Plus, Search, Pencil, Trash2, Share2 } from "lucide-react";
 import { ShareModal } from "@/components/domain/ShareModal";
+import { DatePicker } from "@/components/domain/DatePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -33,6 +34,7 @@ import { dealsApi } from "@/lib/api/deals";
 import { organizationsApi } from "@/lib/api/organizations";
 import { contactsApi } from "@/lib/api/contacts";
 import { useToast } from "@/hooks/useToast";
+import { useConfirm } from "@/hooks/useConfirm";
 import type { Deal, DealStage } from "@/lib/types/deal";
 import type { Organization } from "@/lib/types/organization";
 import type { Contact } from "@/lib/types/contact";
@@ -63,6 +65,7 @@ const EMPTY_FORM: DealFormValues = {
 
 export default function DealsPage() {
   const { showToast } = useToast();
+  const confirm = useConfirm();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -153,7 +156,7 @@ export default function DealsPage() {
   }
 
   async function handleDelete(deal: Deal) {
-    if (!confirm(`Delete "${deal.title}"?`)) return;
+    if (!(await confirm(`Delete "${deal.title}"?`))) return;
     const res = await dealsApi.remove(deal.id);
     if (res.data) {
       showToast("Deal deleted", "success");
@@ -380,7 +383,7 @@ export default function DealsPage() {
                     <FormItem>
                       <FormLabel>Expected close date</FormLabel>
                       <FormControl>
-                        <Input type="date" {...field} />
+                        <DatePicker value={field.value ?? ""} onChange={field.onChange} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>

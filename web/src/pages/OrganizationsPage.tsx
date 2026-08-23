@@ -28,6 +28,7 @@ import {
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { organizationsApi } from "@/lib/api/organizations";
 import { useToast } from "@/hooks/useToast";
+import { useConfirm } from "@/hooks/useConfirm";
 import type { Organization } from "@/lib/types/organization";
 
 const organizationFormSchema = z.object({
@@ -54,6 +55,7 @@ const EMPTY_FORM: OrganizationFormValues = {
 
 export default function OrganizationsPage() {
   const { showToast } = useToast();
+  const confirm = useConfirm();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -130,7 +132,7 @@ export default function OrganizationsPage() {
   }
 
   async function handleDelete(org: Organization) {
-    if (!confirm(`Delete ${org.name}?`)) return;
+    if (!(await confirm(`Delete ${org.name}?`))) return;
     const res = await organizationsApi.remove(org.id);
     if (res.data) {
       showToast("Organization deleted", "success");

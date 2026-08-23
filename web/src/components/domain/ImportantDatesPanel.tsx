@@ -3,7 +3,9 @@ import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
+import { DatePicker } from "@/components/domain/DatePicker";
 import { useToast } from "@/hooks/useToast";
+import { useConfirm } from "@/hooks/useConfirm";
 import type { ContactImportantDate } from "@/lib/types/contact";
 
 interface ImportantDatesPanelProps {
@@ -23,6 +25,7 @@ function nextOccurrence(date: string): Date {
 
 export function ImportantDatesPanel({ dates, onAdd, onDelete }: ImportantDatesPanelProps) {
   const { showToast } = useToast();
+  const confirm = useConfirm();
   const [label, setLabel] = useState("");
   const [date, setDate] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -41,7 +44,7 @@ export function ImportantDatesPanel({ dates, onAdd, onDelete }: ImportantDatesPa
   }
 
   async function handleDelete(id: number) {
-    if (!confirm("Delete this date?")) return;
+    if (!(await confirm("Delete this date?"))) return;
     const res = await onDelete(id);
     if (res && "error" in res && res.error) {
       showToast(res.error, "error");
@@ -56,7 +59,7 @@ export function ImportantDatesPanel({ dates, onAdd, onDelete }: ImportantDatesPa
     <div className="grid gap-4">
       <div className="flex gap-2">
         <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label (e.g. Birthday)" />
-        <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-40" />
+        <DatePicker value={date} onChange={setDate} className="w-40" />
         <Button onClick={handleAdd} disabled={submitting || !label.trim() || !date}>
           <Plus /> Add
         </Button>

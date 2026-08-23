@@ -5,6 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Plus, Search, Pencil, Trash2, Share2 } from "lucide-react";
 import { ShareModal } from "@/components/domain/ShareModal";
+import { DatePicker } from "@/components/domain/DatePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -34,6 +35,7 @@ import { TagInput } from "@/components/domain/TagInput";
 import { contactsApi } from "@/lib/api/contacts";
 import { organizationsApi } from "@/lib/api/organizations";
 import { useToast } from "@/hooks/useToast";
+import { useConfirm } from "@/hooks/useConfirm";
 import { useContactMode } from "@/hooks/useContactMode";
 import { CHECK_IN_FREQUENCY_OPTIONS } from "@/lib/checkInFrequency";
 import type { Contact, ContactStatus } from "@/lib/types/contact";
@@ -79,6 +81,7 @@ function emptyForm(category: "personal" | "professional"): ContactFormValues {
 
 export default function ContactsPage() {
   const { showToast } = useToast();
+  const confirm = useConfirm();
   const location = useLocation();
   const navigate = useNavigate();
   const { mode } = useContactMode();
@@ -182,7 +185,7 @@ export default function ContactsPage() {
   }
 
   async function handleDelete(contact: Contact) {
-    if (!confirm(`Delete ${contact.firstName} ${contact.lastName}?`)) return;
+    if (!(await confirm(`Delete ${contact.firstName} ${contact.lastName}?`))) return;
     const res = await contactsApi.remove(contact.id);
     if (res.data) {
       showToast("Contact deleted", "success");
@@ -449,7 +452,7 @@ export default function ContactsPage() {
                         <FormItem>
                           <FormLabel>Birthday</FormLabel>
                           <FormControl>
-                            <Input type="date" {...field} />
+                            <DatePicker value={field.value ?? ""} onChange={field.onChange} />
                           </FormControl>
                           <FormMessage />
                         </FormItem>

@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/useToast";
+import { useConfirm } from "@/hooks/useConfirm";
 import type { ContactRelationshipLink } from "@/lib/types/contact";
 
 interface RelatedPeoplePanelProps {
@@ -23,6 +24,7 @@ export function RelatedPeoplePanel({
   onDelete,
 }: RelatedPeoplePanelProps) {
   const { showToast } = useToast();
+  const confirm = useConfirm();
   const [relatedContactId, setRelatedContactId] = useState("");
   const [label, setLabel] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -41,7 +43,7 @@ export function RelatedPeoplePanel({
   }
 
   async function handleDelete(id: number) {
-    if (!confirm("Remove this link?")) return;
+    if (!(await confirm("Remove this link?"))) return;
     const res = await onDelete(id);
     if (res && "error" in res && res.error) {
       showToast(res.error, "error");

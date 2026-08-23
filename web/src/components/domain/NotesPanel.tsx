@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
 import { useToast } from "@/hooks/useToast";
+import { useConfirm } from "@/hooks/useConfirm";
 
 interface NoteLike {
   id: number;
@@ -21,6 +22,7 @@ interface NotesPanelProps {
 
 export function NotesPanel({ notes, onAdd, onUpdate, onDelete }: NotesPanelProps) {
   const { showToast } = useToast();
+  const confirm = useConfirm();
   const [draft, setDraft] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState("");
@@ -49,7 +51,7 @@ export function NotesPanel({ notes, onAdd, onUpdate, onDelete }: NotesPanelProps
   }
 
   async function handleDelete(id: number) {
-    if (!confirm("Delete this note?")) return;
+    if (!(await confirm("Delete this note?"))) return;
     const res = await onDelete(id);
     if (res && "error" in res && res.error) {
       showToast(res.error, "error");

@@ -3,7 +3,9 @@ import { Trash2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/useToast";
+import { useConfirm } from "@/hooks/useConfirm";
 import type { ContactGiftIdea } from "@/lib/types/contact";
 
 interface GiftIdeasPanelProps {
@@ -15,6 +17,7 @@ interface GiftIdeasPanelProps {
 
 export function GiftIdeasPanel({ giftIdeas, onAdd, onTogglePurchased, onDelete }: GiftIdeasPanelProps) {
   const { showToast } = useToast();
+  const confirm = useConfirm();
   const [description, setDescription] = useState("");
   const [occasion, setOccasion] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -33,7 +36,7 @@ export function GiftIdeasPanel({ giftIdeas, onAdd, onTogglePurchased, onDelete }
   }
 
   async function handleDelete(id: number) {
-    if (!confirm("Delete this gift idea?")) return;
+    if (!(await confirm("Delete this gift idea?"))) return;
     const res = await onDelete(id);
     if (res && "error" in res && res.error) {
       showToast(res.error, "error");
@@ -63,11 +66,9 @@ export function GiftIdeasPanel({ giftIdeas, onAdd, onTogglePurchased, onDelete }
             <Card key={idea.id}>
               <CardContent className="flex items-center justify-between py-3">
                 <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={idea.purchased}
-                    onChange={(e) => onTogglePurchased(idea.id, e.target.checked)}
-                    className="size-4"
+                    onCheckedChange={(checked) => onTogglePurchased(idea.id, checked === true)}
                   />
                   <div>
                     <p className={`text-sm font-medium ${idea.purchased ? "text-muted-foreground line-through" : ""}`}>

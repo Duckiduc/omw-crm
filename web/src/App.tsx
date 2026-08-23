@@ -2,6 +2,7 @@ import { Navigate, Route, BrowserRouter, Routes } from "react-router-dom";
 import type { ReactNode } from "react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ToastProvider } from "@/contexts/ToastContext";
+import { ConfirmProvider } from "@/contexts/ConfirmContext";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { ContactModeProvider } from "@/contexts/ContactModeContext";
 import { useAuth } from "@/hooks/useAuth";
@@ -68,13 +69,15 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <AuthProvider>
-          <ContactModeProvider>
-            <BrowserRouter>
-              <AppRoutes />
-            </BrowserRouter>
-          </ContactModeProvider>
-        </AuthProvider>
+        <ConfirmProvider>
+          <AuthProvider>
+            <ContactModeProvider>
+              <BrowserRouter>
+                <AppRoutes />
+              </BrowserRouter>
+            </ContactModeProvider>
+          </AuthProvider>
+        </ConfirmProvider>
       </ToastProvider>
     </ErrorBoundary>
   );

@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { NotesPanel } from "@/components/domain/NotesPanel";
+import { DatePicker } from "@/components/domain/DatePicker";
 import { LoadingPage } from "@/components/Loading";
 import { activitiesApi } from "@/lib/api/activities";
 import { contactsApi } from "@/lib/api/contacts";
@@ -178,7 +179,7 @@ export default function ActivityDetailPage() {
                       <FormItem>
                         <FormLabel>Due date</FormLabel>
                         <FormControl>
-                          <Input type="date" {...field} />
+                          <DatePicker value={field.value ?? ""} onChange={field.onChange} />
                         </FormControl>
                         <FormMessage />
                       </FormItem>

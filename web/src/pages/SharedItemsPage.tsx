@@ -4,10 +4,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SharedItems } from "@/components/domain/SharedItems";
 import { sharesApi } from "@/lib/api/shares";
 import { useToast } from "@/hooks/useToast";
+import { useConfirm } from "@/hooks/useConfirm";
 import type { Share, ShareableType } from "@/lib/types/share";
 
 export default function SharedItemsPage() {
   const { showToast } = useToast();
+  const confirm = useConfirm();
   const [shares, setShares] = useState<Share[]>([]);
   const [typeFilter, setTypeFilter] = useState<string>("");
   const [directionFilter, setDirectionFilter] = useState<"all" | "shared-with-me" | "shared-by-me">("all");
@@ -35,7 +37,7 @@ export default function SharedItemsPage() {
   }, [load]);
 
   async function handleRemove(id: number) {
-    if (!confirm("Remove this share?")) return;
+    if (!(await confirm("Remove this share?"))) return;
     const res = await sharesApi.remove(id);
     if (res.data) {
       showToast("Share removed", "success");

@@ -28,6 +28,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { adminApi } from "@/lib/api/admin";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/useToast";
+import { useConfirm } from "@/hooks/useConfirm";
 import type { AdminUser, SystemSetting, UserStats } from "@/lib/types/admin";
 
 const userFormSchema = z.object({
@@ -45,6 +46,7 @@ const EMPTY_FORM: UserFormValues = { email: "", password: "", firstName: "", las
 export default function AdminPanel() {
   const { user: currentUser } = useAuth();
   const { showToast } = useToast();
+  const confirm = useConfirm();
 
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [stats, setStats] = useState<UserStats | null>(null);
@@ -93,7 +95,7 @@ export default function AdminPanel() {
   }
 
   async function handleDelete(user: AdminUser) {
-    if (!confirm(`Delete ${user.firstName} ${user.lastName}?`)) return;
+    if (!(await confirm(`Delete ${user.firstName} ${user.lastName}?`))) return;
     const res = await adminApi.deleteUser(user.id);
     if (res.data) {
       showToast("User deleted", "success");

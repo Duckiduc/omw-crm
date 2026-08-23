@@ -3,11 +3,12 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { ArrowLeft, Pencil, Upload, X, User as UserIcon } from "lucide-react";
+import { ArrowLeft, Pencil, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { ContactStatusBadge, ContactStatusSelect } from "@/components/domain/ContactStatus";
@@ -16,6 +17,7 @@ import { TagInput } from "@/components/domain/TagInput";
 import { NotesPanel } from "@/components/domain/NotesPanel";
 import { ImportantDatesPanel } from "@/components/domain/ImportantDatesPanel";
 import { RelatedPeoplePanel } from "@/components/domain/RelatedPeoplePanel";
+import { DatePicker } from "@/components/domain/DatePicker";
 import { GiftIdeasPanel } from "@/components/domain/GiftIdeasPanel";
 import { LoadingPage } from "@/components/Loading";
 import { contactsApi } from "@/lib/api/contacts";
@@ -202,17 +204,12 @@ export default function ContactDetailPage() {
 
         {isPersonal && (
           <div className="group relative">
-            {contact.photoUrl ? (
-              <img
-                src={contact.photoUrl}
-                alt=""
-                className="size-12 rounded-full object-cover"
-              />
-            ) : (
-              <div className="bg-muted flex size-12 items-center justify-center rounded-full">
-                <UserIcon className="text-muted-foreground size-6" />
-              </div>
-            )}
+            <Avatar className="size-12">
+              <AvatarImage src={contact.photoUrl ?? undefined} alt="" />
+              <AvatarFallback>
+                {`${contact.firstName[0] ?? ""}${contact.lastName[0] ?? ""}`.toUpperCase()}
+              </AvatarFallback>
+            </Avatar>
             <button
               type="button"
               onClick={() => photoInputRef.current?.click()}
@@ -359,7 +356,7 @@ export default function ContactDetailPage() {
                           <FormItem>
                             <FormLabel>Birthday</FormLabel>
                             <FormControl>
-                              <Input type="date" {...field} />
+                              <DatePicker value={field.value ?? ""} onChange={field.onChange} />
                             </FormControl>
                             <FormMessage />
                           </FormItem>
