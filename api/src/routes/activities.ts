@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { query } from "../db/client.ts";
+import { query, withTransaction } from "../db/client.ts";
 import { authenticateToken } from "../middleware/auth.ts";
 import { jsonValidator, queryValidator } from "../utils/validate.ts";
 import { buildUpdateQuery } from "../utils/buildUpdateQuery.ts";
@@ -271,17 +271,28 @@ activities.patch("/:id/toggle-complete", async (c) => {
   const user = c.get("user");
   const id = c.req.param("id");
 
-  const rows = await query<ActivityRow>(
-    `UPDATE activities SET completed = NOT completed, updated_at = CURRENT_TIMESTAMP
-     WHERE id = $1 AND user_id = $2
-     RETURNING *`,
-    [id, user.id],
-  );
+  const updated = await withTransaction(async (tx) => {
+    const rows = await tx<ActivityRow>(
+      `UPDATE activities SET completed = NOT completed, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND user_id = $2
+       RETURNING *`,
+      [id, user.id],
+    );
+    const activity = rows[0];
+    if (activity?.completed && activity.contact_id) {
+      await tx(
+        `UPDATE contacts SET last_contacted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1`,
+        [activity.contact_id],
+      );
+    }
+    return activity;
+  });
 
-  if (rows.length === 0) {
+  if (!updated) {
     return c.json({ message: "Activity not found" }, 404);
   }
-  return c.json(rows[0]);
+  return c.json(updated);
 });
 
 activities.delete("/:id", async (c) => {

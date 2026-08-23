@@ -1,4 +1,4 @@
-import { request } from "./client";
+import { request, requestFormData } from "./client";
 import type { Contact, ContactFormValues } from "@/lib/types/contact";
 import type { Pagination } from "@/lib/types/pagination";
 
@@ -37,4 +37,16 @@ export const contactsApi = {
   remove: (id: number) => request<{ message: string }>(`/contacts/${id}`, { method: "DELETE" }),
 
   allTags: () => request<{ tags: string[] }>("/contacts/tags/all"),
+
+  logContact: (id: number) => request<Contact>(`/contacts/${id}/log-contact`, { method: "PATCH" }),
+
+  overdueCheckIns: () => request<Contact[]>("/contacts/overdue-check-ins"),
+
+  uploadPhoto: (id: number, file: File) => {
+    const formData = new FormData();
+    formData.set("photo", file);
+    return requestFormData<Contact>(`/contacts/${id}/photo`, formData);
+  },
+
+  removePhoto: (id: number) => request<Contact>(`/contacts/${id}/photo`, { method: "DELETE" }),
 };

@@ -12,6 +12,9 @@ node_modules/
 web/dist/
 web/dist-ssr/
 
+# User-uploaded files (runtime data, not source)
+api/uploads/
+
 # Editor / OS
 .vscode/*
 !.vscode/extensions.json

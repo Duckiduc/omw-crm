@@ -4,6 +4,8 @@ const TABLES = [
   "activity_notes",
   "contact_notes",
   "contact_important_dates",
+  "contact_relationships",
+  "contact_gift_ideas",
   "shares",
   "activities",
   "deals",

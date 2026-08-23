@@ -40,7 +40,28 @@ export interface ContactRow {
   relationship: "family" | "friend" | "partner" | "acquaintance" | "other" | null;
   birthday: Date | null;
   how_we_met: string | null;
+  last_contacted_at: Date | null;
+  check_in_frequency_days: number | null;
+  photo_url: string | null;
   user_id: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface ContactRelationshipRow {
+  id: number;
+  contact_id: number;
+  related_contact_id: number;
+  label: string;
+  created_at: Date;
+}
+
+export interface ContactGiftIdeaRow {
+  id: number;
+  contact_id: number;
+  description: string;
+  occasion: string | null;
+  purchased: boolean;
   created_at: Date;
   updated_at: Date;
 }

@@ -18,6 +18,9 @@ export interface Contact {
   relationship: ContactRelationship | null;
   birthday: string | null;
   howWeMet: string | null;
+  lastContactedAt: string | null;
+  checkInFrequencyDays: number | null;
+  photoUrl: string | null;
   isSharedWithMe?: boolean;
   permission?: "read" | "write";
   createdAt: string;
@@ -38,6 +41,26 @@ export interface ContactFormValues {
   relationship?: ContactRelationship;
   birthday?: string;
   howWeMet?: string;
+  checkInFrequencyDays?: number | null;
+}
+
+export interface ContactRelationshipLink {
+  id: number;
+  contactId: number;
+  relatedContactId: number;
+  label: string;
+  contactName: string;
+  relatedContactName: string;
+  createdAt: string;
+}
+
+export interface ContactGiftIdea {
+  id: number;
+  contactId: number;
+  description: string;
+  occasion: string | null;
+  purchased: boolean;
+  createdAt: string;
 }
 
 export interface ContactImportantDate {

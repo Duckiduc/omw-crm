@@ -11,9 +11,12 @@ import deals from "./routes/deals.ts";
 import activities from "./routes/activities.ts";
 import contactNotes from "./routes/contactNotes.ts";
 import contactImportantDates from "./routes/contactImportantDates.ts";
+import contactRelationships from "./routes/contactRelationships.ts";
+import contactGiftIdeas from "./routes/contactGiftIdeas.ts";
 import activityNotes from "./routes/activityNotes.ts";
 import admin from "./routes/admin.ts";
 import shares from "./routes/shares.ts";
+import uploads from "./routes/uploads.ts";
 import { env } from "./config/env.ts";
 import type { AppVariables } from "./types/hono.ts";
 
@@ -33,9 +36,12 @@ app.route("/api/deals", deals);
 app.route("/api/activities", activities);
 app.route("/api/contact-notes", contactNotes);
 app.route("/api/contact-important-dates", contactImportantDates);
+app.route("/api/contact-relationships", contactRelationships);
+app.route("/api/contact-gift-ideas", contactGiftIdeas);
 app.route("/api/activity-notes", activityNotes);
 app.route("/api/admin", admin);
 app.route("/api/shares", shares);
+app.route("/api/uploads", uploads);
 
 // Production: serve the built frontend from the same process/port (see
 // "Unified architecture" — Vite's dev proxy plays this role in development).

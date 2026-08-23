@@ -83,6 +83,39 @@ Deno.test("activities", async (t) => {
     assertEquals(otherToggleRes.status, 404);
   });
 
+  await t.step("completing an activity bumps the linked contact's last_contacted_at", async () => {
+    await resetDb();
+    const cookie = await registerUser("owner@example.com");
+    const contactRes = await app.request("/api/contacts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ firstName: "Jane", lastName: "Doe", category: "personal" }),
+    });
+    const contact = await contactRes.json();
+    assertEquals(contact.lastContactedAt, null);
+
+    const activity = await (await createActivity(cookie, { contactId: contact.id })).json();
+
+    await app.request(`/api/activities/${activity.id}/toggle-complete`, {
+      method: "PATCH",
+      headers: { Cookie: cookie },
+    });
+
+    const afterCompleteRes = await app.request(`/api/contacts/${contact.id}`, { headers: { Cookie: cookie } });
+    const afterComplete = await afterCompleteRes.json();
+    const firstContactedAt = afterComplete.lastContactedAt;
+    assertEquals(typeof firstContactedAt, "string");
+
+    // Toggling back to incomplete should not touch last_contacted_at again.
+    await app.request(`/api/activities/${activity.id}/toggle-complete`, {
+      method: "PATCH",
+      headers: { Cookie: cookie },
+    });
+    const afterUncompleteRes = await app.request(`/api/contacts/${contact.id}`, { headers: { Cookie: cookie } });
+    const afterUncomplete = await afterUncompleteRes.json();
+    assertEquals(afterUncomplete.lastContactedAt, firstContactedAt);
+  });
+
   await t.step("upcoming excludes completed and past-due activities", async () => {
     await resetDb();
     const cookie = await registerUser("owner@example.com");

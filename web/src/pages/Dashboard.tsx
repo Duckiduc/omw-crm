@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Users, Building2, DollarSign, ListChecks, Cake } from "lucide-react";
+import { Users, Building2, DollarSign, ListChecks, Cake, BellRing } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -12,7 +12,7 @@ import { contactImportantDatesApi } from "@/lib/api/contactImportantDates";
 import { useAuth } from "@/hooks/useAuth";
 import { useContactMode } from "@/hooks/useContactMode";
 import type { Activity } from "@/lib/types/activity";
-import type { UpcomingContactImportantDate } from "@/lib/types/contact";
+import type { Contact, UpcomingContactImportantDate } from "@/lib/types/contact";
 
 interface Stat {
   label: string;
@@ -32,6 +32,7 @@ export default function Dashboard() {
   });
   const [upcoming, setUpcoming] = useState<Activity[] | null>(null);
   const [upcomingDates, setUpcomingDates] = useState<UpcomingContactImportantDate[] | null>(null);
+  const [overdueCheckIns, setOverdueCheckIns] = useState<Contact[] | null>(null);
 
   useEffect(() => {
     setStats({ contacts: null, organizations: null, deals: null, activities: null });
@@ -54,6 +55,9 @@ export default function Dashboard() {
     } else {
       contactImportantDatesApi.upcoming().then((res) => {
         if (res.data) setUpcomingDates(res.data);
+      });
+      contactsApi.overdueCheckIns().then((res) => {
+        if (res.data) setOverdueCheckIns(res.data);
       });
     }
   }, [mode]);
@@ -100,7 +104,7 @@ export default function Dashboard() {
         ))}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className={`grid gap-4 ${mode === "personal" ? "lg:grid-cols-3" : "lg:grid-cols-2"}`}>
         <Card>
           <CardHeader>
             <CardTitle>Upcoming activities</CardTitle>
@@ -154,6 +158,40 @@ export default function Dashboard() {
                       </span>
                       <span className="text-muted-foreground">
                         {new Date(d.nextOccurrence).toLocaleDateString()}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {mode === "personal" ? (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <BellRing className="size-4" /> People to check in with
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {overdueCheckIns === null ? (
+                <div className="grid gap-2">
+                  {Array.from({ length: 3 }).map((_, i) => (
+                    <Skeleton key={i} className="h-8 w-full" />
+                  ))}
+                </div>
+              ) : overdueCheckIns.length === 0 ? (
+                <p className="text-muted-foreground text-sm">You're all caught up.</p>
+              ) : (
+                <ul className="grid gap-2">
+                  {overdueCheckIns.map((c) => (
+                    <li key={c.id} className="flex items-center justify-between text-sm">
+                      <span>
+                        {c.firstName} {c.lastName}
+                      </span>
+                      <span className="text-muted-foreground">
+                        {c.lastContactedAt ? new Date(c.lastContactedAt).toLocaleDateString() : "Never"}
                       </span>
                     </li>
                   ))}

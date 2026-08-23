@@ -36,6 +36,7 @@ export const createContactSchema = z.object({
   relationship: contactRelationshipEnum.optional(),
   birthday,
   howWeMet: z.string().trim().optional(),
+  checkInFrequencyDays: z.number().int().positive().optional().nullable(),
 });
 
 export const updateContactSchema = z.object({
@@ -52,4 +53,5 @@ export const updateContactSchema = z.object({
   relationship: contactRelationshipEnum.optional(),
   birthday,
   howWeMet: z.string().trim().optional(),
+  checkInFrequencyDays: z.number().int().positive().optional().nullable(),
 });

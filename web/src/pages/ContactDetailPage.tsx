@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { ArrowLeft, Pencil } from "lucide-react";
+import { ArrowLeft, Pencil, Upload, X, User as UserIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,13 +15,23 @@ import { RelationshipBadge, RelationshipSelect } from "@/components/domain/Relat
 import { TagInput } from "@/components/domain/TagInput";
 import { NotesPanel } from "@/components/domain/NotesPanel";
 import { ImportantDatesPanel } from "@/components/domain/ImportantDatesPanel";
+import { RelatedPeoplePanel } from "@/components/domain/RelatedPeoplePanel";
+import { GiftIdeasPanel } from "@/components/domain/GiftIdeasPanel";
 import { LoadingPage } from "@/components/Loading";
 import { contactsApi } from "@/lib/api/contacts";
 import { organizationsApi } from "@/lib/api/organizations";
 import { contactNotesApi } from "@/lib/api/notes";
 import { contactImportantDatesApi } from "@/lib/api/contactImportantDates";
+import { contactRelationshipsApi } from "@/lib/api/contactRelationships";
+import { contactGiftIdeasApi } from "@/lib/api/contactGiftIdeas";
 import { useToast } from "@/hooks/useToast";
-import type { Contact, ContactImportantDate } from "@/lib/types/contact";
+import { CHECK_IN_FREQUENCY_OPTIONS } from "@/lib/checkInFrequency";
+import type {
+  Contact,
+  ContactImportantDate,
+  ContactRelationshipLink,
+  ContactGiftIdea,
+} from "@/lib/types/contact";
 import type { Organization } from "@/lib/types/organization";
 import type { ContactNote } from "@/lib/types/note";
 
@@ -38,6 +48,7 @@ const contactFormSchema = z.object({
   relationship: z.enum(["family", "friend", "partner", "acquaintance", "other"]).optional(),
   birthday: z.string().trim().optional(),
   howWeMet: z.string().trim().optional(),
+  checkInFrequencyDays: z.number().int().positive().optional().nullable(),
 });
 
 type ContactFormValues = z.infer<typeof contactFormSchema>;
@@ -51,7 +62,12 @@ export default function ContactDetailPage() {
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [notes, setNotes] = useState<ContactNote[]>([]);
   const [importantDates, setImportantDates] = useState<ContactImportantDate[]>([]);
+  const [relationships, setRelationships] = useState<ContactRelationshipLink[]>([]);
+  const [giftIdeas, setGiftIdeas] = useState<ContactGiftIdea[]>([]);
+  const [availableContacts, setAvailableContacts] = useState<Contact[]>([]);
   const [isEditing, setIsEditing] = useState(false);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const form = useForm<ContactFormValues>({ resolver: zodResolver(contactFormSchema) });
 
@@ -78,11 +94,28 @@ export default function ContactDetailPage() {
     if (res.data) setImportantDates(res.data.importantDates);
   }
 
+  async function loadRelationships() {
+    if (!id) return;
+    const res = await contactRelationshipsApi.list(Number(id));
+    if (res.data) setRelationships(res.data.relationships);
+  }
+
+  async function loadGiftIdeas() {
+    if (!id) return;
+    const res = await contactGiftIdeasApi.list(Number(id));
+    if (res.data) setGiftIdeas(res.data.giftIdeas);
+  }
+
   useEffect(() => {
     loadContact();
     loadNotes();
     loadImportantDates();
+    loadRelationships();
+    loadGiftIdeas();
     organizationsApi.list({ limit: 100 }).then((res) => res.data && setOrganizations(res.data.organizations));
+    contactsApi.list({ limit: 100, category: "personal" }).then((res) => {
+      if (res.data) setAvailableContacts(res.data.contacts.filter((c) => c.id !== Number(id)));
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -101,6 +134,7 @@ export default function ContactDetailPage() {
       relationship: contact.relationship ?? undefined,
       birthday: contact.birthday ?? "",
       howWeMet: contact.howWeMet ?? "",
+      checkInFrequencyDays: contact.checkInFrequencyDays,
     });
     setIsEditing(true);
   }
@@ -117,24 +151,117 @@ export default function ContactDetailPage() {
     }
   }
 
+  async function handleLogContact() {
+    if (!contact) return;
+    const res = await contactsApi.logContact(contact.id);
+    if (res.data) {
+      showToast("Marked as contacted just now", "success");
+      loadContact();
+    } else {
+      showToast(res.error ?? "Failed to log contact", "error");
+    }
+  }
+
+  async function handlePhotoSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!contact || !file) return;
+    setIsUploadingPhoto(true);
+    const res = await contactsApi.uploadPhoto(contact.id, file);
+    setIsUploadingPhoto(false);
+    if (res.data) {
+      setContact(res.data);
+    } else {
+      showToast(res.error ?? "Failed to upload photo", "error");
+    }
+  }
+
+  async function handleRemovePhoto() {
+    if (!contact) return;
+    const res = await contactsApi.removePhoto(contact.id);
+    if (res.data) {
+      setContact(res.data);
+    } else {
+      showToast(res.error ?? "Failed to remove photo", "error");
+    }
+  }
+
   if (!contact) return <LoadingPage />;
 
   const isPersonal = contact.category === "personal";
+  const lastContactedLabel = contact.lastContactedAt
+    ? new Date(contact.lastContactedAt).toLocaleDateString()
+    : "Never";
 
   return (
     <div className="grid gap-6">
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-3">
         <Button variant="ghost" size="icon-sm" onClick={() => navigate("/contacts")}>
           <ArrowLeft />
         </Button>
-        <h1 className="text-2xl font-semibold">
-          {contact.firstName} {contact.lastName}
-        </h1>
-        {isPersonal ? (
-          contact.relationship && <RelationshipBadge relationship={contact.relationship} />
-        ) : (
-          <ContactStatusBadge status={contact.status} />
+
+        {isPersonal && (
+          <div className="group relative">
+            {contact.photoUrl ? (
+              <img
+                src={contact.photoUrl}
+                alt=""
+                className="size-12 rounded-full object-cover"
+              />
+            ) : (
+              <div className="bg-muted flex size-12 items-center justify-center rounded-full">
+                <UserIcon className="text-muted-foreground size-6" />
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              disabled={isUploadingPhoto}
+              className="absolute inset-0 flex items-center justify-center rounded-full bg-black/50 opacity-0 transition-opacity group-hover:opacity-100"
+              title="Upload photo"
+            >
+              <Upload className="size-4 text-white" />
+            </button>
+            {contact.photoUrl && (
+              <button
+                type="button"
+                onClick={handleRemovePhoto}
+                className="bg-destructive absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full text-white"
+                title="Remove photo"
+              >
+                <X className="size-3" />
+              </button>
+            )}
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handlePhotoSelected}
+            />
+          </div>
         )}
+
+        <div className="flex-1">
+          <div className="flex items-center gap-2">
+            <h1 className="text-2xl font-semibold">
+              {contact.firstName} {contact.lastName}
+            </h1>
+            {isPersonal ? (
+              contact.relationship && <RelationshipBadge relationship={contact.relationship} />
+            ) : (
+              <ContactStatusBadge status={contact.status} />
+            )}
+          </div>
+          {isPersonal && (
+            <div className="text-muted-foreground mt-1 flex items-center gap-2 text-sm">
+              <span>Last contacted: {lastContactedLabel}</span>
+              <Button variant="outline" size="sm" onClick={handleLogContact}>
+                Log contact now
+              </Button>
+            </div>
+          )}
+        </div>
       </div>
 
       <Card>
@@ -247,6 +374,34 @@ export default function ContactDetailPage() {
                           <FormLabel>How we met</FormLabel>
                           <FormControl>
                             <Input {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="checkInFrequencyDays"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Check-in reminder</FormLabel>
+                          <FormControl>
+                            <Select
+                              value={field.value ? String(field.value) : ""}
+                              onValueChange={(v) => field.onChange(v ? Number(v) : null)}
+                            >
+                              <SelectTrigger>
+                                <SelectValue placeholder="None" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="">None</SelectItem>
+                                {CHECK_IN_FREQUENCY_OPTIONS.map((option) => (
+                                  <SelectItem key={option.value} value={option.value}>
+                                    {option.label}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
                           </FormControl>
                           <FormMessage />
                         </FormItem>
@@ -372,6 +527,13 @@ export default function ContactDetailPage() {
                     <dt className="text-muted-foreground">How we met</dt>
                     <dd>{contact.howWeMet ?? "—"}</dd>
                   </div>
+                  <div>
+                    <dt className="text-muted-foreground">Check-in reminder</dt>
+                    <dd>
+                      {CHECK_IN_FREQUENCY_OPTIONS.find((o) => Number(o.value) === contact.checkInFrequencyDays)
+                        ?.label ?? "None"}
+                    </dd>
+                  </div>
                 </>
               ) : (
                 <>
@@ -414,6 +576,70 @@ export default function ContactDetailPage() {
               onDelete={async (dateId) => {
                 const res = await contactImportantDatesApi.remove(dateId);
                 if (res.data) loadImportantDates();
+                return res;
+              }}
+            />
+          </CardContent>
+        </Card>
+      )}
+
+      {isPersonal && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Related People</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <RelatedPeoplePanel
+              contactId={contact.id}
+              relationships={relationships}
+              availableContacts={availableContacts.map((c) => ({
+                id: c.id,
+                name: `${c.firstName} ${c.lastName}`,
+              }))}
+              onAdd={async (relatedContactId, label) => {
+                const res = await contactRelationshipsApi.create({
+                  contactId: contact.id,
+                  relatedContactId,
+                  label,
+                });
+                if (res.data) loadRelationships();
+                return res;
+              }}
+              onDelete={async (relationshipId) => {
+                const res = await contactRelationshipsApi.remove(relationshipId);
+                if (res.data) loadRelationships();
+                return res;
+              }}
+            />
+          </CardContent>
+        </Card>
+      )}
+
+      {isPersonal && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Gift Ideas</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <GiftIdeasPanel
+              giftIdeas={giftIdeas}
+              onAdd={async (description, occasion) => {
+                const res = await contactGiftIdeasApi.create({
+                  contactId: contact.id,
+                  description,
+                  occasion: occasion || undefined,
+                });
+                if (res.data) loadGiftIdeas();
+                return res;
+              }}
+              onTogglePurchased={async (giftId, purchased) => {
+                const res = await contactGiftIdeasApi.update(giftId, { purchased });
+                if (res.data) loadGiftIdeas();
+                return res;
+              }}
+              onDelete={async (giftId) => {
+                const res = await contactGiftIdeasApi.remove(giftId);
+                if (res.data) loadGiftIdeas();
                 return res;
               }}
             />

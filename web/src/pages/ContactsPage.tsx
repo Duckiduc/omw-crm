@@ -35,6 +35,7 @@ import { contactsApi } from "@/lib/api/contacts";
 import { organizationsApi } from "@/lib/api/organizations";
 import { useToast } from "@/hooks/useToast";
 import { useContactMode } from "@/hooks/useContactMode";
+import { CHECK_IN_FREQUENCY_OPTIONS } from "@/lib/checkInFrequency";
 import type { Contact, ContactStatus } from "@/lib/types/contact";
 import type { Organization } from "@/lib/types/organization";
 
@@ -52,6 +53,7 @@ const contactFormSchema = z.object({
   relationship: z.enum(["family", "friend", "partner", "acquaintance", "other"]).optional(),
   birthday: z.string().trim().optional(),
   howWeMet: z.string().trim().optional(),
+  checkInFrequencyDays: z.number().int().positive().optional().nullable(),
 });
 
 type ContactFormValues = z.infer<typeof contactFormSchema>;
@@ -71,6 +73,7 @@ function emptyForm(category: "personal" | "professional"): ContactFormValues {
     relationship: undefined,
     birthday: "",
     howWeMet: "",
+    checkInFrequencyDays: null,
   };
 }
 
@@ -159,6 +162,7 @@ export default function ContactsPage() {
       relationship: contact.relationship ?? undefined,
       birthday: contact.birthday ?? "",
       howWeMet: contact.howWeMet ?? "",
+      checkInFrequencyDays: contact.checkInFrequencyDays,
     });
     setDialogOpen(true);
   }
@@ -460,6 +464,34 @@ export default function ContactsPage() {
                         <FormLabel>How we met</FormLabel>
                         <FormControl>
                           <Input {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="checkInFrequencyDays"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Check-in reminder</FormLabel>
+                        <FormControl>
+                          <Select
+                            value={field.value ? String(field.value) : ""}
+                            onValueChange={(v) => field.onChange(v ? Number(v) : null)}
+                          >
+                            <SelectTrigger>
+                              <SelectValue placeholder="None" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="">None</SelectItem>
+                              {CHECK_IN_FREQUENCY_OPTIONS.map((option) => (
+                                <SelectItem key={option.value} value={option.value}>
+                                  {option.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         </FormControl>
                         <FormMessage />
                       </FormItem>

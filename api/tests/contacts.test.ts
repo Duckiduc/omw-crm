@@ -230,6 +230,57 @@ Deno.test("contacts", async (t) => {
     assertEquals(cleared.birthday, null);
   });
 
+  await t.step("log-contact sets last_contacted_at; permission enforced", async () => {
+    await resetDb();
+    const owner = await registerUser("owner@example.com");
+    const other = await registerUser("other@example.com");
+    const created = await (await createContact(owner.cookie, { category: "personal" })).json();
+    assertEquals(created.lastContactedAt, null);
+
+    const otherRes = await app.request(`/api/contacts/${created.id}/log-contact`, {
+      method: "PATCH",
+      headers: { Cookie: other.cookie },
+    });
+    assertEquals(otherRes.status, 404);
+
+    const res = await app.request(`/api/contacts/${created.id}/log-contact`, {
+      method: "PATCH",
+      headers: { Cookie: owner.cookie },
+    });
+    assertEquals(res.status, 200);
+    const updated = await res.json();
+    assertExists(updated.lastContactedAt);
+  });
+
+  await t.step("overdue-check-ins: never-contacted overdue, recently-contacted not, no-cadence excluded", async () => {
+    await resetDb();
+    const { cookie } = await registerUser("owner@example.com");
+
+    const neverContacted = await (await createContact(cookie, {
+      firstName: "Never",
+      category: "personal",
+      checkInFrequencyDays: 30,
+    })).json();
+
+    const recentlyContacted = await (await createContact(cookie, {
+      firstName: "Recent",
+      category: "personal",
+      checkInFrequencyDays: 30,
+    })).json();
+    await app.request(`/api/contacts/${recentlyContacted.id}/log-contact`, {
+      method: "PATCH",
+      headers: { Cookie: cookie },
+    });
+
+    await createContact(cookie, { firstName: "NoCadence", category: "personal" });
+
+    const res = await app.request("/api/contacts/overdue-check-ins", { headers: { Cookie: cookie } });
+    assertEquals(res.status, 200);
+    const body = await res.json();
+    assertEquals(body.length, 1);
+    assertEquals(body[0].id, neverContacted.id);
+  });
+
   await t.step("validation: missing firstName rejected", async () => {
     await resetDb();
     const { cookie } = await registerUser("owner@example.com");
