@@ -1,7 +1,6 @@
 import { type ReactNode } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
-  ArrowLeft,
   Briefcase,
   Building2,
   CalendarPlus,
@@ -83,7 +82,6 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
   const { mode, setMode } = useContactMode();
   const { resolvedTheme, setTheme } = useTheme();
   const { pathname } = useLocation();
-  const navigate = useNavigate();
   const inMode = (item: { professionalOnly?: boolean }) => !item.professionalOnly || mode === "professional";
   const isDark = resolvedTheme === "dark";
 
@@ -139,7 +137,6 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
           aria-label="Shortcuts"
           className="flex shrink-0 gap-2 overflow-x-auto p-1 md:sticky md:top-4 md:h-[calc(100svh-7.5rem)] md:min-h-[34rem] md:flex-col md:overflow-visible md:p-0"
         >
-          <RailButton label="Go back" icon={ArrowLeft} onClick={() => navigate(-1)} />
           {QUICK_ADD.filter(inMode).map((item) => (
             <RailLink key={item.to} to={item.to} label={item.label} icon={item.icon} state={{ openForm: true }} />
           ))}
