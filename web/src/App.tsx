@@ -1,5 +1,6 @@
 import { Navigate, Route, BrowserRouter, Routes } from "react-router-dom";
 import type { ReactNode } from "react";
+import { ThemeProvider } from "next-themes";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ToastProvider } from "@/contexts/ToastContext";
 import { ConfirmProvider } from "@/contexts/ConfirmContext";
@@ -68,6 +69,7 @@ function AppRoutes() {
 export default function App() {
   return (
     <ErrorBoundary>
+      <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
       <ToastProvider>
         <ConfirmProvider>
           <AuthProvider>
@@ -79,6 +81,7 @@ export default function App() {
           </AuthProvider>
         </ConfirmProvider>
       </ToastProvider>
+      </ThemeProvider>
     </ErrorBoundary>
   );
 }

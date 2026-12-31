@@ -1,5 +1,5 @@
 import { request, requestFormData } from "./client";
-import type { Contact, ContactFormValues } from "@/lib/types/contact";
+import type { Contact, ContactFormValues, ContactUpdateValues } from "@/lib/types/contact";
 import type { Pagination } from "@/lib/types/pagination";
 
 export interface ListContactsParams {
@@ -31,7 +31,7 @@ export const contactsApi = {
   create: (payload: ContactFormValues) =>
     request<Contact>("/contacts", { method: "POST", body: JSON.stringify(payload) }),
 
-  update: (id: number, payload: Partial<ContactFormValues>) =>
+  update: (id: number, payload: ContactUpdateValues) =>
     request<Contact>(`/contacts/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
 
   remove: (id: number) => request<{ message: string }>(`/contacts/${id}`, { method: "DELETE" }),

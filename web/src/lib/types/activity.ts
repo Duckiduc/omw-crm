@@ -28,3 +28,10 @@ export interface ActivityFormValues {
   organizationId?: number;
   dealId?: number;
 }
+
+/** Sending `null` for a link clears it; leaving it out keeps it as is. */
+export type ActivityUpdateValues = Partial<Omit<ActivityFormValues, "contactId" | "organizationId" | "dealId">> & {
+  contactId?: number | null;
+  organizationId?: number | null;
+  dealId?: number | null;
+};

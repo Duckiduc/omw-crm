@@ -117,7 +117,7 @@ export default function AdminPanel() {
 
   return (
     <div className="grid gap-6">
-      <h1 className="text-2xl font-semibold">Admin Panel</h1>
+      <h1 className="text-3xl font-bold tracking-tight">Admin Panel</h1>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Card>

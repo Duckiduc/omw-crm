@@ -52,7 +52,7 @@ export default function SharedItemsPage() {
 
   return (
     <div className="grid gap-4">
-      <h1 className="text-2xl font-semibold">Shared Items</h1>
+      <h1 className="text-3xl font-bold tracking-tight">Shared Items</h1>
 
       <div className="grid grid-cols-2 gap-4 sm:max-w-sm">
         <Card>

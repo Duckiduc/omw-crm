@@ -1,5 +1,5 @@
 import { request } from "./client";
-import type { Deal, DealFormValues, DealStage, DealsByStage } from "@/lib/types/deal";
+import type { Deal, DealFormValues, DealUpdateValues, DealStage, DealsByStage } from "@/lib/types/deal";
 import type { Pagination } from "@/lib/types/pagination";
 
 export interface ListDealsParams {
@@ -32,7 +32,7 @@ export const dealsApi = {
   create: (payload: DealFormValues) =>
     request<Deal>("/deals", { method: "POST", body: JSON.stringify(payload) }),
 
-  update: (id: number, payload: Partial<DealFormValues>) =>
+  update: (id: number, payload: DealUpdateValues) =>
     request<Deal>(`/deals/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
 
   remove: (id: number) => request<{ message: string }>(`/deals/${id}`, { method: "DELETE" }),

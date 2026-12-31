@@ -173,7 +173,12 @@ export default function ActivitiesPage() {
 
   async function onSubmit(values: ActivityFormValues) {
     const res = editingActivity
-      ? await activitiesApi.update(editingActivity.id, values)
+      ? await activitiesApi.update(editingActivity.id, {
+        ...values,
+        contactId: values.contactId ?? null,
+        organizationId: values.organizationId ?? null,
+        dealId: values.dealId ?? null,
+      })
       : await activitiesApi.create(values);
     if (res.data) {
       showToast(editingActivity ? "Activity updated" : "Activity created", "success");
@@ -207,7 +212,7 @@ export default function ActivitiesPage() {
   return (
     <div className="grid gap-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Activities</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Activities</h1>
         <Button onClick={openCreateDialog}>
           <Plus /> Add activity
         </Button>
@@ -215,7 +220,7 @@ export default function ActivitiesPage() {
 
       <div className="flex flex-wrap gap-3">
         <div className="relative max-w-sm flex-1">
-          <Search className="text-muted-foreground absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+          <Search className="text-muted-foreground absolute top-1/2 left-3.5 size-4 -translate-y-1/2" />
           <Input
             value={search}
             onChange={(e) => {
@@ -223,7 +228,7 @@ export default function ActivitiesPage() {
               setSearch(e.target.value);
             }}
             placeholder="Search activities..."
-            className="pl-8"
+            className="bg-tile pl-10"
           />
         </div>
         <div className="w-40">
