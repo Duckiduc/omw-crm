@@ -173,10 +173,10 @@ activities.get("/:id", async (c) => {
 });
 
 async function validateForeignKeys(
-  body: { contactId?: number; organizationId?: number; dealId?: number },
+  body: { contactId?: number | null; organizationId?: number | null; dealId?: number | null },
   ownerId: number,
 ): Promise<string | null> {
-  if (body.contactId !== undefined) {
+  if (body.contactId != null) {
     const rows = await query<{ id: number }>(
       `SELECT c.id FROM contacts c
        LEFT JOIN shares s ON s.item_type = 'contact' AND s.item_id = c.id AND s.shared_with_user_id = $2
@@ -185,14 +185,14 @@ async function validateForeignKeys(
     );
     if (rows.length === 0) return "Invalid contact ID";
   }
-  if (body.organizationId !== undefined) {
+  if (body.organizationId != null) {
     const rows = await query<{ id: number }>(
       "SELECT id FROM organizations WHERE id = $1 AND user_id = $2",
       [body.organizationId, ownerId],
     );
     if (rows.length === 0) return "Invalid organization ID";
   }
-  if (body.dealId !== undefined) {
+  if (body.dealId != null) {
     const rows = await query<{ id: number }>(
       `SELECT d.id FROM deals d
        LEFT JOIN shares s ON s.item_type = 'deal' AND s.item_id = d.id AND s.shared_with_user_id = $2
@@ -261,7 +261,13 @@ activities.put("/:id", jsonValidator(updateActivitySchema), async (c) => {
     return c.json({ message: "No valid fields to update" }, 400);
   }
 
-  const { sql, values } = buildUpdateQuery("activities", updates, FIELD_MAP, Number(id));
+  // The form sends "" for a cleared date, which Postgres can't store as a date.
+  const normalizedUpdates: Record<string, unknown> = { ...updates };
+  if ("dueDate" in updates) {
+    normalizedUpdates.dueDate = updates.dueDate || null;
+  }
+
+  const { sql, values } = buildUpdateQuery("activities", normalizedUpdates, FIELD_MAP, Number(id));
   const [updated] = await query<ActivityRow>(sql, values);
 
   return c.json(updated);

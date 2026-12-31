@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Plus, Search, Pencil, Trash2, Share2 } from "lucide-react";
+import { Columns3, List, Pencil, Plus, Share2, Trash2 } from "lucide-react";
+import { FilterPills, Pager, SearchField, useStoredView, ViewToggle } from "@/components/PageControls";
+import { Board } from "@/components/dashboard/Board";
+import { PersonAvatar } from "@/components/dashboard/PersonAvatar";
 import { ShareModal } from "@/components/domain/ShareModal";
 import { DatePicker } from "@/components/domain/DatePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -33,11 +35,27 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { dealsApi } from "@/lib/api/deals";
 import { organizationsApi } from "@/lib/api/organizations";
 import { contactsApi } from "@/lib/api/contacts";
+import { formatCalendarDate, formatDealTotal, isClosedStage, isDealOverdue } from "@/lib/dashboard";
+import { buildDealColumns } from "@/lib/dealColumns";
+import { fetchAll, MAX_PAGE_SIZE } from "@/lib/fetchAll";
+import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/useToast";
 import { useConfirm } from "@/hooks/useConfirm";
 import type { Deal, DealStage } from "@/lib/types/deal";
 import type { Organization } from "@/lib/types/organization";
 import type { Contact } from "@/lib/types/contact";
+
+const VIEWS = [
+  { value: "board", label: "Board", icon: Columns3 },
+  { value: "list", label: "List", icon: List },
+] as const;
+const VIEW_NAMES = VIEWS.map((v) => v.value);
+const ROWS_PER_PAGE = 20;
+
+/** Adds the deal's current choice when it isn't one of yours, e.g. on a deal someone shared with you. */
+function withCurrent<T extends { id: number }>(options: T[], current: T | null): T[] {
+  return !current || options.some((o) => o.id === current.id) ? options : [...options, current];
+}
 
 const dealFormSchema = z.object({
   title: z.string().trim().min(1, "Title is required"),
@@ -77,7 +95,8 @@ export default function DealsPage() {
   const [search, setSearch] = useState("");
   const [stageFilter, setStageFilter] = useState<string>("");
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
+  const [view, setView] = useStoredView("deals", VIEW_NAMES);
+  const latestLoad = useRef(0);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
@@ -88,22 +107,17 @@ export default function DealsPage() {
     defaultValues: EMPTY_FORM,
   });
 
+  // Everything is loaded at once: the board needs every deal, and searching stays instant.
   const loadDeals = useCallback(async () => {
-    setIsLoading(true);
-    const res = await dealsApi.list({
-      page,
-      limit: 20,
-      search,
-      stageId: stageFilter ? Number(stageFilter) : undefined,
-    });
-    if (res.data) {
-      setDeals(res.data.deals);
-      setTotalPages(res.data.pagination.totalPages);
-    } else {
-      showToast(res.error ?? "Failed to load deals", "error");
+    const load = ++latestLoad.current;
+    try {
+      const all = await fetchAll((page) => dealsApi.list({ page, limit: MAX_PAGE_SIZE }), (r) => r.deals);
+      if (load === latestLoad.current) setDeals(all);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Failed to load deals", "error");
     }
-    setIsLoading(false);
-  }, [page, search, stageFilter, showToast]);
+    if (load === latestLoad.current) setIsLoading(false);
+  }, [showToast]);
 
   useEffect(() => {
     loadDeals();
@@ -118,6 +132,9 @@ export default function DealsPage() {
   useEffect(() => {
     if (location.state?.openForm) {
       openCreateDialog();
+      navigate(location.pathname, { replace: true, state: {} });
+    } else if (location.state?.editDeal) {
+      openEditDialog(location.state.editDeal as Deal);
       navigate(location.pathname, { replace: true, state: {} });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -137,7 +154,7 @@ export default function DealsPage() {
       stageId: deal.stage_id ?? undefined,
       contactId: deal.contact_id ?? undefined,
       organizationId: deal.organization_id ?? undefined,
-      expectedCloseDate: deal.expected_close_date ?? "",
+      expectedCloseDate: deal.expected_close_date?.slice(0, 10) ?? "",
       probability: deal.probability,
       notes: deal.notes ?? "",
     });
@@ -145,7 +162,14 @@ export default function DealsPage() {
   }
 
   async function onSubmit(values: DealFormValues) {
-    const res = editingDeal ? await dealsApi.update(editingDeal.id, values) : await dealsApi.create(values);
+    const res = editingDeal
+      ? await dealsApi.update(editingDeal.id, {
+          ...values,
+          stageId: values.stageId ?? null,
+          contactId: values.contactId ?? null,
+          organizationId: values.organizationId ?? null,
+        })
+      : await dealsApi.create(values);
     if (res.data) {
       showToast(editingDeal ? "Deal updated" : "Deal created", "success");
       setDialogOpen(false);
@@ -166,127 +190,198 @@ export default function DealsPage() {
     }
   }
 
+  const matching = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return deals;
+    return deals.filter((d) =>
+      [d.title, d.organization_name, d.contact_name].some((text) => text?.toLowerCase().includes(term)),
+    );
+  }, [deals, search]);
+  const columns = useMemo(
+    () => buildDealColumns({ stages, deals: matching, contacts, includeClosed: true, onSelect: openEditDialog }),
+    // openEditDialog only uses stable setters and the form, so it doesn't need to rebuild the board.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stages, matching, contacts],
+  );
+
+  const open = deals.filter((d) => !isClosedStage(d.stage_name ?? ""));
+  const inStage = stageFilter ? matching.filter((d) => String(d.stage_id) === stageFilter) : matching;
+  const totalPages = Math.max(1, Math.ceil(inStage.length / ROWS_PER_PAGE));
+  const currentPage = Math.min(page, totalPages);
+  const rows = inStage.slice((currentPage - 1) * ROWS_PER_PAGE, currentPage * ROWS_PER_PAGE);
+  const photos = new Map(contacts.map((c) => [c.id, c.photoUrl]));
+
+  const stageOptions = withCurrent(
+    stages,
+    editingDeal?.stage_id ? { id: editingDeal.stage_id, name: editingDeal.stage_name ?? "Current stage", order_index: 0 } : null,
+  );
+  const organizationOptions = withCurrent<Pick<Organization, "id" | "name">>(
+    organizations,
+    editingDeal?.organization_id
+      ? { id: editingDeal.organization_id, name: editingDeal.organization_name ?? "Current organization" }
+      : null,
+  );
+  const contactOptions = withCurrent(
+    contacts.map((c) => ({ id: c.id, name: `${c.firstName} ${c.lastName}` })),
+    editingDeal?.contact_id ? { id: editingDeal.contact_id, name: editingDeal.contact_name ?? "Current contact" } : null,
+  );
+
   return (
     <div className="grid gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Deals</h1>
-        <Button onClick={openCreateDialog}>
-          <Plus /> Add deal
-        </Button>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-muted-foreground text-sm">
+            {isLoading
+              ? "\u00a0"
+              : `${open.length} open ${open.length === 1 ? "deal" : "deals"}${open.length > 0 ? ` worth ${formatDealTotal(open)}` : ""}`}
+          </p>
+          <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Deals</h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <ViewToggle options={[...VIEWS]} value={view} onChange={setView} />
+          <Button size="lg" onClick={openCreateDialog}>
+            <Plus /> Add deal
+          </Button>
+        </div>
       </div>
 
-      <div className="flex flex-wrap gap-3">
-        <div className="relative max-w-sm flex-1">
-          <Search className="text-muted-foreground absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
-          <Input
+      <section className="bg-panel min-w-0 rounded-[2rem] p-5 md:p-7">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <SearchField
+            label="Search deals"
             value={search}
-            onChange={(e) => {
+            onChange={(value) => {
               setPage(1);
-              setSearch(e.target.value);
+              setSearch(value);
             }}
-            placeholder="Search deals..."
-            className="pl-8"
           />
+          {view === "list" && (
+            <FilterPills
+              label="Filter by stage"
+              options={[
+                { value: "", label: "All", count: matching.length },
+                ...stages.map((stage) => ({
+                  value: String(stage.id),
+                  label: stage.name,
+                  count: matching.filter((d) => d.stage_id === stage.id).length,
+                })),
+              ]}
+              value={stageFilter}
+              onChange={(value) => {
+                setPage(1);
+                setStageFilter(value);
+              }}
+            />
+          )}
         </div>
-        <div className="w-44">
-          <Select
-            value={stageFilter}
-            onValueChange={(v) => {
-              setPage(1);
-              setStageFilter(v ?? "");
-            }}
-          >
-            <SelectTrigger>
-              <SelectValue placeholder="All stages" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="">All stages</SelectItem>
-              {stages.map((stage) => (
-                <SelectItem key={stage.id} value={String(stage.id)}>
-                  {stage.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
 
-      <Card>
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="grid gap-2 p-4">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Skeleton key={i} className="h-10 w-full" />
-              ))}
-            </div>
-          ) : deals.length === 0 ? (
-            <p className="text-muted-foreground p-6 text-center text-sm">No deals found.</p>
-          ) : (
+        {view === "board" ? (
+          <Board
+            columns={isLoading ? null : columns}
+            limit={Infinity}
+            linkCaption="Lines join open deals with the same client in neighbouring stages. Dashed red means one of them is past its close date."
+          />
+        ) : isLoading ? (
+          <Skeleton className="bg-tile h-80 rounded-[2rem]" />
+        ) : rows.length === 0 ? (
+          <div className="grid justify-items-center gap-3 py-16 text-center">
+            <p className="text-muted-foreground text-sm">
+              {deals.length > 0 ? "No deals match your search and filters." : "Deals you add will show up here."}
+            </p>
+            {deals.length === 0 && (
+              <Button onClick={openCreateDialog}>
+                <Plus /> Add deal
+              </Button>
+            )}
+          </div>
+        ) : (
+          <div className="bg-tile rounded-[2rem] py-2">
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Title</TableHead>
+                  <TableHead>Deal</TableHead>
                   <TableHead>Value</TableHead>
                   <TableHead>Stage</TableHead>
                   <TableHead>Organization</TableHead>
+                  <TableHead>Closes</TableHead>
                   <TableHead>Probability</TableHead>
-                  <TableHead className="w-20" />
+                  <TableHead>
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {deals.map((deal) => (
-                  <TableRow key={deal.id}>
-                    <TableCell className="font-medium">{deal.title}</TableCell>
-                    <TableCell>
-                      {deal.currency} {Number(deal.value).toLocaleString()}
-                    </TableCell>
-                    <TableCell>
-                      {deal.stage_name && <Badge variant="secondary">{deal.stage_name}</Badge>}
-                    </TableCell>
-                    <TableCell>{deal.organization_name ?? "—"}</TableCell>
-                    <TableCell>{deal.probability}%</TableCell>
-                    <TableCell>
-                      <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="icon-sm" onClick={() => setSharingDeal(deal)}>
-                          <Share2 />
-                        </Button>
-                        <Button variant="ghost" size="icon-sm" onClick={() => openEditDialog(deal)}>
-                          <Pencil />
-                        </Button>
-                        <Button variant="ghost" size="icon-sm" onClick={() => handleDelete(deal)}>
-                          <Trash2 />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {rows.map((deal) => {
+                  const overdue = !isClosedStage(deal.stage_name ?? "") && isDealOverdue(deal);
+                  return (
+                    <TableRow key={deal.id}>
+                      <TableCell>
+                        <div className="flex items-center gap-3">
+                          <PersonAvatar
+                            name={deal.contact_name ?? deal.organization_name ?? deal.title}
+                            photoUrl={deal.contact_id === null ? null : photos.get(deal.contact_id)}
+                            className="size-9"
+                          />
+                          <div>
+                            <div className="max-w-64 truncate font-medium">{deal.title}</div>
+                            {deal.contact_name && (
+                              <div className="text-muted-foreground text-xs">{deal.contact_name}</div>
+                            )}
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell className="tabular-nums">
+                        {deal.currency} {Number(deal.value).toLocaleString()}
+                      </TableCell>
+                      <TableCell>
+                        {deal.stage_name ? <Badge variant="secondary">{deal.stage_name}</Badge> : "—"}
+                      </TableCell>
+                      <TableCell>{deal.organization_name ?? "—"}</TableCell>
+                      <TableCell className={cn(overdue && "text-alert-text")}>
+                        {deal.expected_close_date
+                          ? `${formatCalendarDate(deal.expected_close_date)}${overdue ? " (overdue)" : ""}`
+                          : "—"}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2.5">
+                          <div aria-hidden className="bg-muted h-1.5 w-16 overflow-hidden rounded-full">
+                            <div className="bg-info h-full rounded-full" style={{ width: `${deal.probability}%` }} />
+                          </div>
+                          <span className="tabular-nums">{deal.probability}%</span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex justify-end gap-1">
+                          {!deal.is_shared_with_me && (
+                            <Button variant="ghost" size="icon-sm" aria-label={`Share ${deal.title}`} title="Share" onClick={() => setSharingDeal(deal)}>
+                              <Share2 />
+                            </Button>
+                          )}
+                          {deal.permissions !== "read" && (
+                            <Button variant="ghost" size="icon-sm" aria-label={`Edit ${deal.title}`} title="Edit" onClick={() => openEditDialog(deal)}>
+                              <Pencil />
+                            </Button>
+                          )}
+                          {!deal.is_shared_with_me && (
+                            <Button variant="ghost" size="icon-sm" aria-label={`Delete ${deal.title}`} title="Delete" onClick={() => handleDelete(deal)}>
+                              <Trash2 />
+                            </Button>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
-          )}
-        </CardContent>
-      </Card>
+          </div>
+        )}
+      </section>
 
-      {totalPages > 1 && (
-        <div className="flex items-center justify-center gap-2">
-          <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-            Previous
-          </Button>
-          <span className="text-muted-foreground text-sm">
-            Page {page} of {totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            Next
-          </Button>
-        </div>
-      )}
+      {view === "list" && <Pager page={currentPage} totalPages={totalPages} onChange={setPage} />}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{editingDeal ? "Edit deal" : "New deal"}</DialogTitle>
             <DialogDescription>
@@ -364,7 +459,7 @@ export default function DealsPage() {
                             <SelectValue placeholder="Select stage" />
                           </SelectTrigger>
                           <SelectContent>
-                            {stages.map((stage) => (
+                            {stageOptions.map((stage) => (
                               <SelectItem key={stage.id} value={String(stage.id)}>
                                 {stage.name}
                               </SelectItem>
@@ -407,7 +502,7 @@ export default function DealsPage() {
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="">None</SelectItem>
-                            {organizations.map((org) => (
+                            {organizationOptions.map((org) => (
                               <SelectItem key={org.id} value={String(org.id)}>
                                 {org.name}
                               </SelectItem>
@@ -435,9 +530,9 @@ export default function DealsPage() {
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="">None</SelectItem>
-                            {contacts.map((contact) => (
+                            {contactOptions.map((contact) => (
                               <SelectItem key={contact.id} value={String(contact.id)}>
-                                {contact.firstName} {contact.lastName}
+                                {contact.name}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -462,6 +557,30 @@ export default function DealsPage() {
                 )}
               />
               <DialogFooter>
+                {editingDeal && !editingDeal.is_shared_with_me && (
+                  <div className="flex gap-2 sm:mr-auto">
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      onClick={() => {
+                        setDialogOpen(false);
+                        handleDelete(editingDeal);
+                      }}
+                    >
+                      <Trash2 /> Delete
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setDialogOpen(false);
+                        setSharingDeal(editingDeal);
+                      }}
+                    >
+                      <Share2 /> Share
+                    </Button>
+                  </div>
+                )}
                 <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
                   Cancel
                 </Button>

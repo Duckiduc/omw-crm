@@ -36,6 +36,13 @@ export interface DealFormValues {
   notes?: string;
 }
 
+/** Sending `null` for a link clears it; leaving it out keeps it as is. */
+export type DealUpdateValues = Partial<Omit<DealFormValues, "stageId" | "contactId" | "organizationId">> & {
+  stageId?: number | null;
+  contactId?: number | null;
+  organizationId?: number | null;
+};
+
 export interface DealsByStage {
   [stageId: string]: {
     stage: DealStage;

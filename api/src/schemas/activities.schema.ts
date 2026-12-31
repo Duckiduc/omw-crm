@@ -29,7 +29,7 @@ export const updateActivitySchema = z.object({
   description: z.string().trim().optional(),
   dueDate: z.string().trim().optional(),
   completed: z.boolean().optional(),
-  contactId: z.number().int().optional(),
-  organizationId: z.number().int().optional(),
-  dealId: z.number().int().optional(),
+  contactId: z.number().int().optional().nullable(),
+  organizationId: z.number().int().optional().nullable(),
+  dealId: z.number().int().optional().nullable(),
 });

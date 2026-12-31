@@ -45,7 +45,7 @@ export const updateContactSchema = z.object({
   email,
   phone: z.string().trim().optional(),
   position: z.string().trim().optional(),
-  organizationId: z.coerce.number().int().optional(),
+  organizationId: z.coerce.number().int().optional().nullable(),
   notes: z.string().trim().optional(),
   tags: z.array(z.string()).optional(),
   status: contactStatusEnum.optional(),

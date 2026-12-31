@@ -156,17 +156,17 @@ deals.get("/:id", async (c) => {
 });
 
 async function validateForeignKeys(
-  body: { stageId?: number; contactId?: number; organizationId?: number },
+  body: { stageId?: number | null; contactId?: number | null; organizationId?: number | null },
   ownerId: number,
 ): Promise<string | null> {
-  if (body.stageId !== undefined) {
+  if (body.stageId != null) {
     const rows = await query<{ id: number }>(
       "SELECT id FROM deal_stages WHERE id = $1 AND user_id = $2",
       [body.stageId, ownerId],
     );
     if (rows.length === 0) return "Invalid stage ID";
   }
-  if (body.contactId !== undefined) {
+  if (body.contactId != null) {
     const rows = await query<{ id: number }>(
       `SELECT c.id FROM contacts c
        LEFT JOIN shares s ON s.item_type = 'contact' AND s.item_id = c.id AND s.shared_with_user_id = $2
@@ -175,7 +175,7 @@ async function validateForeignKeys(
     );
     if (rows.length === 0) return "Invalid contact ID";
   }
-  if (body.organizationId !== undefined) {
+  if (body.organizationId != null) {
     const rows = await query<{ id: number }>(
       "SELECT id FROM organizations WHERE id = $1 AND user_id = $2",
       [body.organizationId, ownerId],
@@ -244,7 +244,13 @@ deals.put("/:id", jsonValidator(updateDealSchema), async (c) => {
     return c.json({ message: "No valid fields to update" }, 400);
   }
 
-  const { sql, values } = buildUpdateQuery("deals", updates, FIELD_MAP, Number(id));
+  // The form sends "" for a cleared date, which Postgres can't store as a date.
+  const normalizedUpdates: Record<string, unknown> = { ...updates };
+  if ("expectedCloseDate" in updates) {
+    normalizedUpdates.expectedCloseDate = updates.expectedCloseDate || null;
+  }
+
+  const { sql, values } = buildUpdateQuery("deals", normalizedUpdates, FIELD_MAP, Number(id));
   const [updated] = await query<DealRow>(sql, values);
 
   return c.json(updated);

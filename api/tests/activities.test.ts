@@ -171,5 +171,27 @@ Deno.test("activities", async (t) => {
     assertEquals(deleteRes.status, 200);
   });
 
+  await t.step("update: empty due date and null links clear those fields", async () => {
+    await resetDb();
+    const cookie = await registerUser("owner@example.com");
+    const deal = await (await app.request("/api/deals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ title: "Big Deal" }),
+    })).json();
+    const activity = await (await createActivity(cookie, { dueDate: "2026-12-01", dealId: deal.id })).json();
+    assertEquals(activity.deal_id, deal.id);
+
+    const res = await app.request(`/api/activities/${activity.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ dueDate: "", dealId: null, contactId: null, organizationId: null }),
+    });
+    assertEquals(res.status, 200);
+    const updated = await res.json();
+    assertEquals(updated.due_date, null);
+    assertEquals(updated.deal_id, null);
+  });
+
   await pool.end();
 });

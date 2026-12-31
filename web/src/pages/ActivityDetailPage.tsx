@@ -102,7 +102,12 @@ export default function ActivityDetailPage() {
 
   async function onSubmit(values: ActivityFormValues) {
     if (!activity) return;
-    const res = await activitiesApi.update(activity.id, values);
+    const res = await activitiesApi.update(activity.id, {
+        ...values,
+        contactId: values.contactId ?? null,
+        organizationId: values.organizationId ?? null,
+        dealId: values.dealId ?? null,
+      });
     if (res.data) {
       showToast("Activity updated", "success");
       setIsEditing(false);
@@ -126,7 +131,7 @@ export default function ActivityDetailPage() {
         <Button variant="ghost" size="icon-sm" onClick={() => navigate("/activities")}>
           <ArrowLeft />
         </Button>
-        <h1 className={cn("text-2xl font-semibold", activity.completed && "text-muted-foreground line-through")}>
+        <h1 className={cn("text-3xl font-bold tracking-tight", activity.completed && "text-muted-foreground line-through")}>
           {activity.subject}
         </h1>
         <Button variant="outline" size="sm" onClick={handleToggleComplete}>

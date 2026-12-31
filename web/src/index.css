@@ -1,11 +1,12 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "@fontsource-variable/plus-jakarta-sans";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --font-heading: var(--font-sans);
-  --font-sans: system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Plus Jakarta Sans Variable", system-ui, "Segoe UI", Roboto, sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -37,6 +38,11 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
+  --color-panel: var(--panel);
+  --color-tile: var(--tile);
+  --color-info: var(--info);
+  --color-alert: var(--alert);
+  --color-alert-text: var(--alert-text);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -44,30 +50,30 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --background: oklch(0.985 0.003 265);
+  --foreground: oklch(0.19 0.012 265);
+  --card: oklch(1 0 0 / 62%);
+  --card-foreground: oklch(0.19 0.012 265);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.55 0.2 255);
+  --popover-foreground: oklch(0.19 0.012 265);
+  --primary: oklch(0.19 0.012 265);
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
+  --secondary: oklch(0.94 0.012 265);
   --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
+  --muted: oklch(0.93 0.012 265);
+  --muted-foreground: oklch(0.44 0.02 265);
+  --accent: oklch(0.94 0.015 265);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.55 0.2 255);
+  --border: oklch(0.3 0.03 265 / 14%);
+  --input: oklch(0.3 0.03 265 / 22%);
+  --ring: oklch(0.57 0.15 263);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --radius: 0.5rem;
+  --radius: 0.75rem;
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.55 0.2 255);
@@ -76,27 +82,39 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.55 0.2 255);
+  --panel: oklch(1 0 0 / 42%);
+  --tile: oklch(1 0 0 / 88%);
+  --info: #4a74cf;
+  --alert: #cf5450;
+  --alert-text: #a93430;
+  --chart-hot: #cf5450;
+  --chart-warm: #c98a00;
+  --chart-cold: #4a74cf;
+  --chart-good: #1f9a6b;
+  --chart-neutral: oklch(0.72 0.02 265);
+  --page-from: #e6e6e8;
+  --page-to: #b7c4e2;
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
+  --background: oklch(0.22 0.014 265);
   --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
+  --card: oklch(1 0 0 / 6%);
   --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
+  --popover: oklch(0.26 0.015 265);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.65 0.2 255);
-  --primary-foreground: oklch(0.145 0 0);
-  --secondary: oklch(0.269 0 0);
+  --primary: oklch(0.96 0.005 265);
+  --primary-foreground: oklch(0.19 0.012 265);
+  --secondary: oklch(0.32 0.015 265);
   --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
+  --muted: oklch(0.32 0.015 265);
+  --muted-foreground: oklch(0.76 0.015 265);
+  --accent: oklch(0.34 0.018 265);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.65 0.2 255);
+  --ring: oklch(0.65 0.14 263);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -110,6 +128,12 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.65 0.2 255);
+  --panel: oklch(1 0 0 / 5%);
+  --tile: oklch(1 0 0 / 8%);
+  --alert-text: #f0908c;
+  --chart-neutral: oklch(0.55 0.02 265);
+  --page-from: #17181c;
+  --page-to: #262d40;
 }
 
 @layer base {
@@ -117,8 +141,19 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply text-foreground;
     margin: 0;
     min-height: 100vh;
+  }
+  html {
+    background: var(--page-to);
+  }
+  /* A fixed layer rather than background-attachment: fixed, which iOS Safari ignores. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(170deg, var(--page-from) 15%, var(--page-to));
   }
 }

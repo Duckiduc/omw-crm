@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Plus, Search, Pencil, Trash2, Share2 } from "lucide-react";
+import { LayoutGrid, List, Pencil, Plus, Share2, Trash2 } from "lucide-react";
+import { FilterPills, Pager, SearchField, useStoredView, ViewToggle } from "@/components/PageControls";
+import { PersonAvatar } from "@/components/dashboard/PersonAvatar";
+import { ContactCard } from "@/components/domain/ContactCard";
 import { ShareModal } from "@/components/domain/ShareModal";
 import { DatePicker } from "@/components/domain/DatePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -37,9 +39,19 @@ import { organizationsApi } from "@/lib/api/organizations";
 import { useToast } from "@/hooks/useToast";
 import { useConfirm } from "@/hooks/useConfirm";
 import { useContactMode } from "@/hooks/useContactMode";
+import { CONTACT_STATUS_OPTIONS } from "@/lib/contactStatus";
+import { formatCalendarDate } from "@/lib/dashboard";
 import { CHECK_IN_FREQUENCY_OPTIONS } from "@/lib/checkInFrequency";
 import type { Contact, ContactStatus } from "@/lib/types/contact";
 import type { Organization } from "@/lib/types/organization";
+
+const VIEWS = [
+  { value: "cards", label: "Cards", icon: LayoutGrid },
+  { value: "list", label: "List", icon: List },
+] as const;
+const VIEW_NAMES = VIEWS.map((v) => v.value);
+
+const STATUS_FILTERS = [{ value: "" as const, label: "All" }, ...CONTACT_STATUS_OPTIONS.map(({ value, label }) => ({ value, label }))];
 
 const contactFormSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required"),
@@ -92,6 +104,8 @@ export default function ContactsPage() {
   const [status, setStatus] = useState<ContactStatus | "">("");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [total, setTotal] = useState<number | null>(null);
+  const [view, setView] = useStoredView("contacts", VIEW_NAMES);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
@@ -109,12 +123,13 @@ export default function ContactsPage() {
       page,
       limit: 20,
       search,
-      status: status || undefined,
+      status: (mode === "professional" && status) || undefined,
       category: mode,
     });
     if (res.data) {
       setContacts(res.data.contacts);
       setTotalPages(res.data.pagination.totalPages);
+      setTotal(res.data.pagination.total);
     } else {
       showToast(res.error ?? "Failed to load contacts", "error");
     }
@@ -172,7 +187,7 @@ export default function ContactsPage() {
 
   async function onSubmit(values: ContactFormValues) {
     const res = editingContact
-      ? await contactsApi.update(editingContact.id, values)
+      ? await contactsApi.update(editingContact.id, { ...values, organizationId: values.organizationId ?? null })
       : await contactsApi.create(values);
 
     if (res.data) {
@@ -198,95 +213,136 @@ export default function ContactsPage() {
   const formCategory = form.watch("category");
   const isPersonalForm = formCategory === "personal";
 
-  return (
-    <div className="grid gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">{mode === "personal" ? "Personal Contacts" : "Contacts"}</h1>
-        <Button onClick={openCreateDialog}>
-          <Plus /> Add contact
-        </Button>
-      </div>
+  const filtered = search !== "" || (mode === "professional" && status !== "");
 
-      <div className="flex flex-wrap gap-3">
-        <div className="relative max-w-sm flex-1">
-          <Search className="text-muted-foreground absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
-          <Input
-            value={search}
-            onChange={(e) => {
-              setPage(1);
-              setSearch(e.target.value);
-            }}
-            placeholder="Search contacts..."
-            className="pl-8"
-          />
-        </div>
-        {mode === "professional" && (
-          <div className="w-40">
-            <ContactStatusSelect
-              value={status}
-              onValueChange={(v) => {
-                setPage(1);
-                setStatus(v);
-              }}
-            />
-          </div>
+  function renderActions(contact: Contact) {
+    const name = `${contact.firstName} ${contact.lastName}`;
+    return (
+      <div className="flex justify-end gap-1">
+        {!contact.isSharedWithMe && (
+          <Button variant="ghost" size="icon-sm" aria-label={`Share ${name}`} title="Share" onClick={() => setSharingContact(contact)}>
+            <Share2 />
+          </Button>
+        )}
+        {contact.permission !== "read" && (
+          <Button variant="ghost" size="icon-sm" aria-label={`Edit ${name}`} title="Edit" onClick={() => openEditDialog(contact)}>
+            <Pencil />
+          </Button>
+        )}
+        {!contact.isSharedWithMe && (
+          <Button variant="ghost" size="icon-sm" aria-label={`Delete ${name}`} title="Delete" onClick={() => handleDelete(contact)}>
+            <Trash2 />
+          </Button>
         )}
       </div>
+    );
+  }
 
-      <Card>
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="grid gap-2 p-4">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Skeleton key={i} className="h-10 w-full" />
-              ))}
-            </div>
-          ) : contacts.length === 0 ? (
-            <p className="text-muted-foreground p-6 text-center text-sm">No contacts found.</p>
-          ) : (
+  return (
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-muted-foreground text-sm">
+            {total === null ? "\u00a0" : `${total} ${total === 1 ? "person" : "people"}${filtered ? " found" : ""}`}
+          </p>
+          <h1 className="text-3xl font-bold tracking-tight md:text-4xl">
+            {mode === "personal" ? "Personal contacts" : "Contacts"}
+          </h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <ViewToggle options={[...VIEWS]} value={view} onChange={setView} />
+          <Button size="lg" onClick={openCreateDialog}>
+            <Plus /> Add contact
+          </Button>
+        </div>
+      </div>
+
+      <section className="bg-panel min-w-0 rounded-[2rem] p-5 md:p-7">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <SearchField
+            label="Search contacts"
+            value={search}
+            onChange={(value) => {
+              setPage(1);
+              setSearch(value);
+            }}
+          />
+          {mode === "professional" && (
+            <FilterPills
+              label="Filter by status"
+              options={STATUS_FILTERS}
+              value={status}
+              onChange={(value) => {
+                setPage(1);
+                setStatus(value);
+              }}
+            />
+          )}
+        </div>
+
+        {isLoading && contacts.length === 0 ? (
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <Skeleton key={i} className="bg-tile h-52 rounded-[2rem]" />
+            ))}
+          </div>
+        ) : contacts.length === 0 ? (
+          <div className="grid justify-items-center gap-3 py-16 text-center">
+            <p className="text-muted-foreground text-sm">
+              {filtered ? "No contacts match your search and filters." : "People you add will show up here."}
+            </p>
+            {!filtered && (
+              <Button onClick={openCreateDialog}>
+                <Plus /> Add contact
+              </Button>
+            )}
+          </div>
+        ) : view === "cards" ? (
+          <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            {contacts.map((contact) => (
+              <ContactCard key={contact.id} contact={contact} actions={renderActions(contact)} />
+            ))}
+          </ul>
+        ) : (
+          <div className="bg-tile rounded-[2rem] py-2">
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
                   <TableHead>Email</TableHead>
                   <TableHead>Phone</TableHead>
-                  {mode === "personal" ? (
-                    <>
-                      <TableHead>Relationship</TableHead>
-                      <TableHead>Birthday</TableHead>
-                    </>
-                  ) : (
-                    <>
-                      <TableHead>Organization</TableHead>
-                      <TableHead>Status</TableHead>
-                    </>
-                  )}
+                  <TableHead>{mode === "personal" ? "Relationship" : "Organization"}</TableHead>
+                  <TableHead>{mode === "personal" ? "Birthday" : "Status"}</TableHead>
                   <TableHead>Tags</TableHead>
-                  <TableHead className="w-20" />
+                  <TableHead>
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {contacts.map((contact) => (
-                  <TableRow
-                    key={contact.id}
-                    className="cursor-pointer"
-                    onClick={() => navigate(`/contacts/${contact.id}`)}
-                  >
+                  <TableRow key={contact.id}>
                     <TableCell className="font-medium">
-                      {contact.firstName} {contact.lastName}
+                      <Link
+                        to={`/contacts/${contact.id}`}
+                        className="flex items-center gap-3 underline-offset-4 hover:underline"
+                      >
+                        <PersonAvatar
+                          name={`${contact.firstName} ${contact.lastName}`}
+                          photoUrl={contact.photoUrl}
+                          className="size-9"
+                        />
+                        {contact.firstName} {contact.lastName}
+                      </Link>
                     </TableCell>
-                    <TableCell>{contact.email ?? "—"}</TableCell>
-                    <TableCell>{contact.phone ?? "—"}</TableCell>
+                    <TableCell>{contact.email || "—"}</TableCell>
+                    <TableCell>{contact.phone || "—"}</TableCell>
                     {mode === "personal" ? (
                       <>
                         <TableCell>
-                          {contact.relationship ? (
-                            <RelationshipBadge relationship={contact.relationship} />
-                          ) : (
-                            "—"
-                          )}
+                          {contact.relationship ? <RelationshipBadge relationship={contact.relationship} /> : "—"}
                         </TableCell>
-                        <TableCell>{contact.birthday ?? "—"}</TableCell>
+                        <TableCell>{contact.birthday ? formatCalendarDate(contact.birthday) : "—"}</TableCell>
                       </>
                     ) : (
                       <>
@@ -296,51 +352,22 @@ export default function ContactsPage() {
                         </TableCell>
                       </>
                     )}
-                    <TableCell className="text-muted-foreground text-xs">
+                    <TableCell className="text-muted-foreground max-w-48 truncate text-xs">
                       {contact.tags.join(", ") || "—"}
                     </TableCell>
-                    <TableCell onClick={(e) => e.stopPropagation()}>
-                      <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="icon-sm" onClick={() => setSharingContact(contact)}>
-                          <Share2 />
-                        </Button>
-                        <Button variant="ghost" size="icon-sm" onClick={() => openEditDialog(contact)}>
-                          <Pencil />
-                        </Button>
-                        <Button variant="ghost" size="icon-sm" onClick={() => handleDelete(contact)}>
-                          <Trash2 />
-                        </Button>
-                      </div>
-                    </TableCell>
+                    <TableCell>{renderActions(contact)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
-          )}
-        </CardContent>
-      </Card>
+          </div>
+        )}
+      </section>
 
-      {totalPages > 1 && (
-        <div className="flex items-center justify-center gap-2">
-          <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-            Previous
-          </Button>
-          <span className="text-muted-foreground text-sm">
-            Page {page} of {totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            Next
-          </Button>
-        </div>
-      )}
+      <Pager page={page} totalPages={totalPages} onChange={setPage} />
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{editingContact ? "Edit contact" : "New contact"}</DialogTitle>
             <DialogDescription>

@@ -1,5 +1,5 @@
 import { request } from "./client";
-import type { Activity, ActivityFormValues } from "@/lib/types/activity";
+import type { Activity, ActivityFormValues, ActivityUpdateValues } from "@/lib/types/activity";
 import type { Pagination } from "@/lib/types/pagination";
 
 export interface ListActivitiesParams {
@@ -35,7 +35,7 @@ export const activitiesApi = {
   create: (payload: ActivityFormValues) =>
     request<Activity>("/activities", { method: "POST", body: JSON.stringify(payload) }),
 
-  update: (id: number, payload: Partial<ActivityFormValues>) =>
+  update: (id: number, payload: ActivityUpdateValues) =>
     request<Activity>(`/activities/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
 
   toggleComplete: (id: number) =>

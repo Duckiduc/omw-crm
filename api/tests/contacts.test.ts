@@ -294,5 +294,26 @@ Deno.test("contacts", async (t) => {
     assertExists(body.message);
   });
 
+  await t.step("update: null organization clears it", async () => {
+    await resetDb();
+    const { cookie } = await registerUser("owner@example.com");
+    const headers = { "Content-Type": "application/json", Cookie: cookie };
+    const org = await (await app.request("/api/organizations", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "Acme" }),
+    })).json();
+    const contact = await (await createContact(cookie, { organizationId: org.id })).json();
+    assertEquals(contact.organizationId, org.id);
+
+    const res = await app.request(`/api/contacts/${contact.id}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ organizationId: null }),
+    });
+    assertEquals(res.status, 200);
+    assertEquals((await res.json()).organizationId, null);
+  });
+
   await pool.end();
 });

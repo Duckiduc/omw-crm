@@ -145,14 +145,14 @@ export default function OrganizationsPage() {
   return (
     <div className="grid gap-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Organizations</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Organizations</h1>
         <Button onClick={openCreateDialog}>
           <Plus /> Add organization
         </Button>
       </div>
 
       <div className="relative max-w-sm">
-        <Search className="text-muted-foreground absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+        <Search className="text-muted-foreground absolute top-1/2 left-3.5 size-4 -translate-y-1/2" />
         <Input
           value={search}
           onChange={(e) => {
@@ -160,7 +160,7 @@ export default function OrganizationsPage() {
             setSearch(e.target.value);
           }}
           placeholder="Search organizations..."
-          className="pl-8"
+          className="bg-tile pl-10"
         />
       </div>
 

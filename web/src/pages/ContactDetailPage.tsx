@@ -143,7 +143,7 @@ export default function ContactDetailPage() {
 
   async function onSubmit(values: ContactFormValues) {
     if (!contact) return;
-    const res = await contactsApi.update(contact.id, values);
+    const res = await contactsApi.update(contact.id, { ...values, organizationId: values.organizationId ?? null });
     if (res.data) {
       showToast("Contact updated", "success");
       setIsEditing(false);
@@ -241,7 +241,7 @@ export default function ContactDetailPage() {
 
         <div className="flex-1">
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-semibold">
+            <h1 className="text-3xl font-bold tracking-tight">
               {contact.firstName} {contact.lastName}
             </h1>
             {isPersonal ? (

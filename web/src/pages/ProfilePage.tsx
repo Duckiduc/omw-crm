@@ -9,7 +9,7 @@ export default function ProfilePage() {
 
   return (
     <div className="grid max-w-2xl gap-6">
-      <h1 className="text-2xl font-semibold">Profile</h1>
+      <h1 className="text-3xl font-bold tracking-tight">Profile</h1>
 
       <Card>
         <CardHeader>

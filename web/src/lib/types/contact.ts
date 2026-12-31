@@ -44,6 +44,11 @@ export interface ContactFormValues {
   checkInFrequencyDays?: number | null;
 }
 
+/** Sending `null` for a link clears it; leaving it out keeps it as is. */
+export type ContactUpdateValues = Partial<Omit<ContactFormValues, "organizationId">> & {
+  organizationId?: number | null;
+};
+
 export interface ContactRelationshipLink {
   id: number;
   contactId: number;
