@@ -368,10 +368,10 @@ export default function Dashboard() {
             </>
           }
         >
-          {data ? <ActivityTable activities={data.activities} /> : <Skeleton className="bg-tile h-64 rounded-3xl" />}
+          {data ? <ActivityTable activities={data.activities} /> : <Skeleton className="bg-tile h-64 rounded-[2rem]" />}
         </Panel>
         <Panel title="At a glance">
-          <Suspense fallback={<Skeleton className="bg-tile h-80 rounded-3xl" />}>
+          <Suspense fallback={<Skeleton className="bg-tile h-80 rounded-[2rem]" />}>
             {data ? (
               <GlanceCharts
                 weeks={summarizeWeeks(data.activities)}
@@ -379,7 +379,7 @@ export default function Dashboard() {
                 segments={contactSegments(data)}
               />
             ) : (
-              <Skeleton className="bg-tile h-80 rounded-3xl" />
+              <Skeleton className="bg-tile h-80 rounded-[2rem]" />
             )}
           </Suspense>
         </Panel>

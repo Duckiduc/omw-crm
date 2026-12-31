@@ -27,21 +27,25 @@ export function PanelAction({
   );
 }
 
+// Matches rounded-[2rem], the radius every card uses.
 const RADIUS = 32;
 const CURVE = 36;
 const NOTCH_DEPTH = 64;
 const NOTCH_MIN_WIDTH = 960;
 
+/** A circular arc, so the corners match the ones CSS draws. */
+const corner = (x: number, y: number) => `A${RADIUS} ${RADIUS} 0 0 1 ${x} ${y}`;
+
 function outline(width: number, height: number, notchWidth: number): string {
   const left = (width - notchWidth) / 2;
   const right = left + notchWidth;
   return [
-    `M0 ${RADIUS}Q0 0 ${RADIUS} 0`,
+    `M0 ${RADIUS}${corner(RADIUS, 0)}`,
     `H${left - CURVE}C${left} 0 ${left} ${NOTCH_DEPTH} ${left + CURVE} ${NOTCH_DEPTH}`,
     `H${right - CURVE}C${right} ${NOTCH_DEPTH} ${right} 0 ${right + CURVE} 0`,
-    `H${width - RADIUS}Q${width} 0 ${width} ${RADIUS}`,
-    `V${height - RADIUS}Q${width} ${height} ${width - RADIUS} ${height}`,
-    `H${RADIUS}Q0 ${height} 0 ${height - RADIUS}Z`,
+    `H${width - RADIUS}${corner(width, RADIUS)}`,
+    `V${height - RADIUS}${corner(width - RADIUS, height)}`,
+    `H${RADIUS}${corner(0, height - RADIUS)}Z`,
   ].join("");
 }
 
