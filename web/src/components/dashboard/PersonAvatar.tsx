@@ -2,11 +2,11 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 
 const TINTS = [
-  "bg-[#d5def3] text-[#2c4478]",
-  "bg-[#f1d9d6] text-[#7c2f2b]",
-  "bg-[#dfe6d6] text-[#435229]",
-  "bg-[#ece0cf] text-[#6b4a1c]",
-  "bg-[#e1d9ee] text-[#523b7a]",
+  "bg-[#cfe3f2] text-[#1d4a6b]",
+  "bg-[#f7d3c8] text-[#7d2c19]",
+  "bg-[#c9e6d8] text-[#0f4c39]",
+  "bg-[#fbe2ae] text-[#654300]",
+  "bg-[#e6d6e8] text-[#5a2f61]",
 ];
 
 function initials(name: string): string {
