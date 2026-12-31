@@ -34,6 +34,15 @@ export function formatDate(value: string): string {
   return new Date(value).toLocaleDateString(undefined, SHORT_DATE);
 }
 
+/** The local day of a timestamp as "YYYY-MM-DD", for date pickers. Cutting the
+ *  string instead would give the UTC day, which is a day early east of UTC. */
+export function toDateInputValue(timestamp: string | null): string {
+  if (!timestamp) return "";
+  const date = new Date(timestamp);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 /** For calendar dates, such as a deal's close date or a birthday. */
 export function formatCalendarDate(value: string): string {
   return parseCalendarDate(value).toLocaleDateString(undefined, SHORT_DATE);

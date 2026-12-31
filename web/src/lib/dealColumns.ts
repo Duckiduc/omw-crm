@@ -56,6 +56,7 @@ export function buildDealColumns({
       detail: column.deals.length > 0 ? `${column.deals.length} · ${formatDealTotal(column.deals)}` : undefined,
       emptyText: "No deals in this stage",
       moreTo: "/deals",
+      accepts: column.id !== "other",
       items: column.deals.map((deal) => {
         const closed = column.closed || isClosedStage(deal.stage_name ?? "");
         return {
@@ -68,6 +69,8 @@ export function buildDealColumns({
           to: "/deals",
           state: { editDeal: deal },
           onSelect: onSelect && (() => onSelect(deal)),
+          // Someone else's deal lives in their stages, so it can't move into yours.
+          movable: !deal.is_shared_with_me,
           linkKey: closed ? undefined : clientKey(deal),
         };
       }),

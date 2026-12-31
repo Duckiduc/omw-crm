@@ -37,6 +37,8 @@ import { organizationsApi } from "@/lib/api/organizations";
 import { contactsApi } from "@/lib/api/contacts";
 import { formatCalendarDate, formatDealTotal, isClosedStage, isDealOverdue } from "@/lib/dashboard";
 import { buildDealColumns } from "@/lib/dealColumns";
+import { moveDeal } from "@/lib/moveDeal";
+import { withCurrent } from "@/lib/options";
 import { fetchAll, MAX_PAGE_SIZE } from "@/lib/fetchAll";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/useToast";
@@ -51,11 +53,6 @@ const VIEWS = [
 ] as const;
 const VIEW_NAMES = VIEWS.map((v) => v.value);
 const ROWS_PER_PAGE = 20;
-
-/** Adds the deal's current choice when it isn't one of yours, e.g. on a deal someone shared with you. */
-function withCurrent<T extends { id: number }>(options: T[], current: T | null): T[] {
-  return !current || options.some((o) => o.id === current.id) ? options : [...options, current];
-}
 
 const dealFormSchema = z.object({
   title: z.string().trim().min(1, "Title is required"),
@@ -179,6 +176,14 @@ export default function DealsPage() {
     }
   }
 
+  async function handleMove(itemId: string, stageId: string) {
+    const deal = deals.find((d) => `deal-${d.id}` === itemId);
+    const stage = stages.find((s) => String(s.id) === stageId);
+    if (!deal || !stage) return;
+    const failure = await moveDeal(deal, stage, setDeals);
+    showToast(failure ?? `Moved to ${stage.name}`, failure ? "error" : "success");
+  }
+
   async function handleDelete(deal: Deal) {
     if (!(await confirm(`Delete "${deal.title}"?`))) return;
     const res = await dealsApi.remove(deal.id);
@@ -279,6 +284,7 @@ export default function DealsPage() {
           <Board
             columns={isLoading ? null : columns}
             limit={Infinity}
+            onMove={handleMove}
             linkCaption="Lines join open deals with the same client in neighbouring stages. Dashed red means one of them is past its close date."
           />
         ) : isLoading ? (

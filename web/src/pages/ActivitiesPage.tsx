@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
   Plus,
-  Search,
   Pencil,
   Trash2,
   Phone,
@@ -16,21 +15,13 @@ import {
   Check,
   Share2,
 } from "lucide-react";
+import { FilterPills, SearchField } from "@/components/PageControls";
 import { ShareModal } from "@/components/domain/ShareModal";
 import { DatePicker } from "@/components/domain/DatePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import {
   Dialog,
   DialogContent,
@@ -45,8 +36,12 @@ import { activitiesApi } from "@/lib/api/activities";
 import { contactsApi } from "@/lib/api/contacts";
 import { organizationsApi } from "@/lib/api/organizations";
 import { dealsApi } from "@/lib/api/deals";
+import { withCurrent } from "@/lib/options";
 import { useToast } from "@/hooks/useToast";
 import { useConfirm } from "@/hooks/useConfirm";
+import { groupActivities, type ActivityGroup } from "@/lib/activityGroups";
+import { formatDate, toDateInputValue } from "@/lib/dashboard";
+import { fetchAll, MAX_PAGE_SIZE } from "@/lib/fetchAll";
 import { cn } from "@/lib/utils";
 import type { Activity, ActivityType } from "@/lib/types/activity";
 import type { Contact } from "@/lib/types/contact";
@@ -68,6 +63,9 @@ const TYPE_OPTIONS: { value: ActivityType; label: string }[] = [
   { value: "note", label: "Note" },
   { value: "task", label: "Task" },
 ];
+
+/** Completed activities pile up, so only the latest show until asked for. */
+const COMPLETED_PREVIEW = 5;
 
 const activityFormSchema = z.object({
   type: z.enum(["call", "email", "meeting", "note", "task"]),
@@ -104,8 +102,8 @@ export default function ActivitiesPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<string>("");
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
+  const [showAllCompleted, setShowAllCompleted] = useState(false);
+  const latestLoad = useRef(0);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingActivity, setEditingActivity] = useState<Activity | null>(null);
@@ -116,22 +114,17 @@ export default function ActivitiesPage() {
     defaultValues: EMPTY_FORM,
   });
 
+  // Everything is loaded at once: the sections need every activity, and searching stays instant.
   const loadActivities = useCallback(async () => {
-    setIsLoading(true);
-    const res = await activitiesApi.list({
-      page,
-      limit: 20,
-      search,
-      type: typeFilter || undefined,
-    });
-    if (res.data) {
-      setActivities(res.data.activities);
-      setTotalPages(res.data.pagination.totalPages);
-    } else {
-      showToast(res.error ?? "Failed to load activities", "error");
+    const load = ++latestLoad.current;
+    try {
+      const all = await fetchAll((page) => activitiesApi.list({ page, limit: MAX_PAGE_SIZE }), (r) => r.activities);
+      if (load === latestLoad.current) setActivities(all);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Failed to load activities", "error");
     }
-    setIsLoading(false);
-  }, [page, search, typeFilter, showToast]);
+    if (load === latestLoad.current) setIsLoading(false);
+  }, [showToast]);
 
   useEffect(() => {
     loadActivities();
@@ -163,7 +156,7 @@ export default function ActivitiesPage() {
       type: activity.type,
       subject: activity.subject,
       description: activity.description ?? "",
-      dueDate: activity.due_date ? activity.due_date.slice(0, 10) : "",
+      dueDate: toDateInputValue(activity.due_date),
       contactId: activity.contact_id ?? undefined,
       organizationId: activity.organization_id ?? undefined,
       dealId: activity.deal_id ?? undefined,
@@ -209,153 +202,159 @@ export default function ActivitiesPage() {
     }
   }
 
+  const matching = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return activities;
+    return activities.filter((a) =>
+      [a.subject, a.description, a.contact_name, a.organization_name, a.deal_title].some((text) =>
+        text?.toLowerCase().includes(term),
+      ),
+    );
+  }, [activities, search]);
+  const groups = useMemo(
+    () => groupActivities(typeFilter ? matching.filter((a) => a.type === typeFilter) : matching),
+    [matching, typeFilter],
+  );
+  const openCount = activities.filter((a) => !a.completed).length;
+
+  function renderGroup(group: ActivityGroup) {
+    const preview = group.id === "completed" && !showAllCompleted;
+    const shown = preview ? group.activities.slice(0, COMPLETED_PREVIEW) : group.activities;
+    const hidden = group.activities.length - shown.length;
+    return (
+      <section key={group.id} aria-labelledby={`group-${group.id}`}>
+        <h2 id={`group-${group.id}`} className="mb-2 flex items-center gap-2 px-2 text-sm font-semibold">
+          <span className={cn(group.id === "overdue" && "text-alert-text")}>{group.label}</span>
+          <span className="text-muted-foreground font-normal tabular-nums">{group.activities.length}</span>
+        </h2>
+        <ul className="bg-tile divide-y rounded-[2rem] px-5 py-1.5">
+          {shown.map(renderActivity)}
+          {hidden > 0 && (
+            <li className="py-2 text-center">
+              <Button variant="ghost" size="sm" onClick={() => setShowAllCompleted(true)}>
+                Show {hidden} more
+              </Button>
+            </li>
+          )}
+        </ul>
+      </section>
+    );
+  }
+
+  function renderActivity(activity: Activity) {
+    const Icon = TYPE_ICONS[activity.type];
+    const related = [activity.contact_name, activity.organization_name, activity.deal_title].filter(Boolean);
+    return (
+      <li key={activity.id} className="flex items-center gap-3 py-3">
+        <button
+          type="button"
+          onClick={() => handleToggleComplete(activity)}
+          aria-pressed={activity.completed}
+          aria-label={`${activity.subject}: completed`}
+          title={activity.completed ? "Mark as not done" : "Mark as done"}
+          className={cn(
+            "focus-visible:ring-ring/50 flex size-6 shrink-0 items-center justify-center rounded-full border-2 transition-colors outline-none focus-visible:ring-3",
+            activity.completed ? "border-info bg-info text-white" : "border-input hover:border-info",
+          )}
+        >
+          {activity.completed && <Check className="size-3.5" />}
+        </button>
+        <span
+          title={TYPE_OPTIONS.find((t) => t.value === activity.type)?.label}
+          className="bg-secondary text-secondary-foreground hidden size-9 shrink-0 items-center justify-center rounded-full sm:flex"
+        >
+          <Icon className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <Link
+            to={`/activities/${activity.id}`}
+            className={cn(
+              "block truncate text-sm font-medium underline-offset-4 hover:underline",
+              activity.completed && "text-muted-foreground line-through",
+            )}
+          >
+            {activity.subject}
+          </Link>
+          {(related.length > 0 || activity.description) && (
+            <p className="text-muted-foreground truncate text-xs">{related.join(" · ") || activity.description}</p>
+          )}
+        </div>
+        {activity.due_date && (
+          <span className="text-muted-foreground shrink-0 text-sm tabular-nums">{formatDate(activity.due_date)}</span>
+        )}
+        <div className="flex shrink-0 gap-1">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="hidden sm:inline-flex"
+            aria-label={`Share ${activity.subject}`}
+            title="Share"
+            onClick={() => setSharingActivity(activity)}
+          >
+            <Share2 />
+          </Button>
+          <Button variant="ghost" size="icon-sm" aria-label={`Edit ${activity.subject}`} title="Edit" onClick={() => openEditDialog(activity)}>
+            <Pencil />
+          </Button>
+          <Button variant="ghost" size="icon-sm" aria-label={`Delete ${activity.subject}`} title="Delete" onClick={() => handleDelete(activity)}>
+            <Trash2 />
+          </Button>
+        </div>
+      </li>
+    );
+  }
+
   return (
     <div className="grid gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold tracking-tight">Activities</h1>
-        <Button onClick={openCreateDialog}>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-muted-foreground text-sm">{isLoading ? "\u00a0" : `${openCount} open`}</p>
+          <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Activities</h1>
+        </div>
+        <Button size="lg" onClick={openCreateDialog}>
           <Plus /> Add activity
         </Button>
       </div>
 
-      <div className="flex flex-wrap gap-3">
-        <div className="relative max-w-sm flex-1">
-          <Search className="text-muted-foreground absolute top-1/2 left-3.5 size-4 -translate-y-1/2" />
-          <Input
-            value={search}
-            onChange={(e) => {
-              setPage(1);
-              setSearch(e.target.value);
-            }}
-            placeholder="Search activities..."
-            className="bg-tile pl-10"
+      <section className="bg-panel min-w-0 rounded-[2rem] p-5 md:p-7">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <SearchField label="Search activities" value={search} onChange={setSearch} />
+          <FilterPills
+            label="Filter by type"
+            options={[
+              { value: "", label: "All", count: matching.length },
+              ...TYPE_OPTIONS.map((type) => ({
+                ...type,
+                count: matching.filter((a) => a.type === type.value).length,
+              })),
+            ]}
+            value={typeFilter}
+            onChange={setTypeFilter}
           />
         </div>
-        <div className="w-40">
-          <Select
-            value={typeFilter}
-            onValueChange={(v) => {
-              setPage(1);
-              setTypeFilter(v ?? "");
-            }}
-          >
-            <SelectTrigger>
-              <SelectValue placeholder="All types" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="">All types</SelectItem>
-              {TYPE_OPTIONS.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
 
-      <Card>
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="grid gap-2 p-4">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Skeleton key={i} className="h-10 w-full" />
-              ))}
-            </div>
-          ) : activities.length === 0 ? (
-            <p className="text-muted-foreground p-6 text-center text-sm">No activities found.</p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-10" />
-                  <TableHead>Subject</TableHead>
-                  <TableHead>Due date</TableHead>
-                  <TableHead>Related to</TableHead>
-                  <TableHead className="w-24" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {activities.map((activity) => {
-                  const Icon = TYPE_ICONS[activity.type];
-                  return (
-                    <TableRow
-                      key={activity.id}
-                      className="cursor-pointer"
-                      onClick={() => navigate(`/activities/${activity.id}`)}
-                    >
-                      <TableCell onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleComplete(activity)}
-                          className={cn(
-                            "flex size-5 items-center justify-center rounded-full border",
-                            activity.completed
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-input",
-                          )}
-                          aria-label="Toggle complete"
-                        >
-                          {activity.completed && <Check className="size-3" />}
-                        </button>
-                      </TableCell>
-                      <TableCell
-                        className={cn("font-medium", activity.completed && "text-muted-foreground line-through")}
-                      >
-                        <div className="flex items-center gap-2">
-                          <Icon className="text-muted-foreground size-4" />
-                          {activity.subject}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        {activity.due_date ? new Date(activity.due_date).toLocaleDateString() : "—"}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground text-sm">
-                        {activity.contact_name ?? activity.organization_name ?? activity.deal_title ?? "—"}
-                      </TableCell>
-                      <TableCell onClick={(e) => e.stopPropagation()}>
-                        <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="icon-sm" onClick={() => setSharingActivity(activity)}>
-                            <Share2 />
-                          </Button>
-                          <Button variant="ghost" size="icon-sm" onClick={() => openEditDialog(activity)}>
-                            <Pencil />
-                          </Button>
-                          <Button variant="ghost" size="icon-sm" onClick={() => handleDelete(activity)}>
-                            <Trash2 />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
-
-      {totalPages > 1 && (
-        <div className="flex items-center justify-center gap-2">
-          <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-            Previous
-          </Button>
-          <span className="text-muted-foreground text-sm">
-            Page {page} of {totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            Next
-          </Button>
-        </div>
-      )}
+        {isLoading ? (
+          <Skeleton className="bg-tile h-80 rounded-[2rem]" />
+        ) : groups.length === 0 ? (
+          <div className="grid justify-items-center gap-3 py-16 text-center">
+            <p className="text-muted-foreground text-sm">
+              {activities.length > 0
+                ? "No activities match your search and filters."
+                : "Calls, meetings and tasks you add will show up here."}
+            </p>
+            {activities.length === 0 && (
+              <Button onClick={openCreateDialog}>
+                <Plus /> Add activity
+              </Button>
+            )}
+          </div>
+        ) : (
+          <div className="grid gap-6">{groups.map(renderGroup)}</div>
+        )}
+      </section>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{editingActivity ? "Edit activity" : "New activity"}</DialogTitle>
             <DialogDescription>
@@ -446,7 +445,10 @@ export default function ActivitiesPage() {
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="">None</SelectItem>
-                            {contacts.map((contact) => (
+                            {withCurrent<Pick<Contact, "id" | "firstName" | "lastName">>(
+                              contacts,
+                              editingActivity?.contact_id && { id: editingActivity.contact_id, firstName: editingActivity.contact_name ?? "Current contact", lastName: "" },
+                            ).map((contact) => (
                               <SelectItem key={contact.id} value={String(contact.id)}>
                                 {contact.firstName} {contact.lastName}
                               </SelectItem>
@@ -474,7 +476,10 @@ export default function ActivitiesPage() {
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="">None</SelectItem>
-                            {organizations.map((org) => (
+                            {withCurrent<Pick<Organization, "id" | "name">>(
+                              organizations,
+                              editingActivity?.organization_id && { id: editingActivity.organization_id, name: editingActivity.organization_name ?? "Current organization" },
+                            ).map((org) => (
                               <SelectItem key={org.id} value={String(org.id)}>
                                 {org.name}
                               </SelectItem>
@@ -502,7 +507,10 @@ export default function ActivitiesPage() {
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="">None</SelectItem>
-                            {deals.map((deal) => (
+                            {withCurrent<Pick<Deal, "id" | "title">>(
+                              deals,
+                              editingActivity?.deal_id && { id: editingActivity.deal_id, title: editingActivity.deal_title ?? "Current deal" },
+                            ).map((deal) => (
                               <SelectItem key={deal.id} value={String(deal.id)}>
                                 {deal.title}
                               </SelectItem>

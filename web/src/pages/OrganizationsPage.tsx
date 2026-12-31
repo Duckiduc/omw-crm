@@ -3,11 +3,13 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Plus, Search, Pencil, Trash2 } from "lucide-react";
+import { LayoutGrid, List, Pencil, Plus, Trash2 } from "lucide-react";
+import { Pager, SearchField, useStoredView, ViewToggle } from "@/components/PageControls";
+import { PersonAvatar } from "@/components/dashboard/PersonAvatar";
+import { OrganizationCard, WebsiteLink } from "@/components/domain/OrganizationCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -30,6 +32,12 @@ import { organizationsApi } from "@/lib/api/organizations";
 import { useToast } from "@/hooks/useToast";
 import { useConfirm } from "@/hooks/useConfirm";
 import type { Organization } from "@/lib/types/organization";
+
+const VIEWS = [
+  { value: "cards", label: "Cards", icon: LayoutGrid },
+  { value: "list", label: "List", icon: List },
+] as const;
+const VIEW_NAMES = VIEWS.map((v) => v.value);
 
 const organizationFormSchema = z.object({
   name: z.string().trim().min(1, "Name is required"),
@@ -64,6 +72,8 @@ export default function OrganizationsPage() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [total, setTotal] = useState<number | null>(null);
+  const [view, setView] = useStoredView("organizations", VIEW_NAMES);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingOrg, setEditingOrg] = useState<Organization | null>(null);
@@ -79,6 +89,7 @@ export default function OrganizationsPage() {
     if (res.data) {
       setOrganizations(res.data.organizations);
       setTotalPages(res.data.pagination.totalPages);
+      setTotal(res.data.pagination.total);
     } else {
       showToast(res.error ?? "Failed to load organizations", "error");
     }
@@ -142,97 +153,123 @@ export default function OrganizationsPage() {
     }
   }
 
-  return (
-    <div className="grid gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold tracking-tight">Organizations</h1>
-        <Button onClick={openCreateDialog}>
-          <Plus /> Add organization
+  function renderActions(org: Organization) {
+    return (
+      <div className="flex justify-end gap-1">
+        <Button variant="ghost" size="icon-sm" aria-label={`Edit ${org.name}`} title="Edit" onClick={() => openEditDialog(org)}>
+          <Pencil />
+        </Button>
+        <Button variant="ghost" size="icon-sm" aria-label={`Delete ${org.name}`} title="Delete" onClick={() => handleDelete(org)}>
+          <Trash2 />
         </Button>
       </div>
+    );
+  }
 
-      <div className="relative max-w-sm">
-        <Search className="text-muted-foreground absolute top-1/2 left-3.5 size-4 -translate-y-1/2" />
-        <Input
-          value={search}
-          onChange={(e) => {
-            setPage(1);
-            setSearch(e.target.value);
-          }}
-          placeholder="Search organizations..."
-          className="bg-tile pl-10"
-        />
+  return (
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-muted-foreground text-sm">
+            {total === null
+              ? "\u00a0"
+              : `${total} ${total === 1 ? "organization" : "organizations"}${search ? " found" : ""}`}
+          </p>
+          <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Organizations</h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <ViewToggle options={[...VIEWS]} value={view} onChange={setView} />
+          <Button size="lg" onClick={openCreateDialog}>
+            <Plus /> Add organization
+          </Button>
+        </div>
       </div>
 
-      <Card>
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="grid gap-2 p-4">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Skeleton key={i} className="h-10 w-full" />
-              ))}
-            </div>
-          ) : organizations.length === 0 ? (
-            <p className="text-muted-foreground p-6 text-center text-sm">No organizations found.</p>
-          ) : (
+      <section className="bg-panel min-w-0 rounded-[2rem] p-5 md:p-7">
+        <div className="mb-5">
+          <SearchField
+            label="Search organizations"
+            value={search}
+            onChange={(value) => {
+              setPage(1);
+              setSearch(value);
+            }}
+          />
+        </div>
+
+        {isLoading && organizations.length === 0 ? (
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <Skeleton key={i} className="bg-tile h-48 rounded-[2rem]" />
+            ))}
+          </div>
+        ) : organizations.length === 0 ? (
+          <div className="grid justify-items-center gap-3 py-16 text-center">
+            <p className="text-muted-foreground text-sm">
+              {search ? "No organizations match your search." : "Organizations you add will show up here."}
+            </p>
+            {!search && (
+              <Button onClick={openCreateDialog}>
+                <Plus /> Add organization
+              </Button>
+            )}
+          </div>
+        ) : view === "cards" ? (
+          <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            {organizations.map((org) => (
+              <OrganizationCard
+                key={org.id}
+                organization={org}
+                onOpen={() => openEditDialog(org)}
+                actions={renderActions(org)}
+              />
+            ))}
+          </ul>
+        ) : (
+          <div className="bg-tile rounded-[2rem] py-2">
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
                   <TableHead>Industry</TableHead>
+                  <TableHead>Website</TableHead>
                   <TableHead>Email</TableHead>
+                  <TableHead>Phone</TableHead>
                   <TableHead>Contacts</TableHead>
                   <TableHead>Deals</TableHead>
-                  <TableHead className="w-20" />
+                  <TableHead>
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {organizations.map((org) => (
                   <TableRow key={org.id}>
-                    <TableCell className="font-medium">{org.name}</TableCell>
-                    <TableCell>{org.industry ?? "—"}</TableCell>
-                    <TableCell>{org.email ?? "—"}</TableCell>
-                    <TableCell>{org.contactCount ?? 0}</TableCell>
-                    <TableCell>{org.dealCount ?? 0}</TableCell>
-                    <TableCell>
-                      <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="icon-sm" onClick={() => openEditDialog(org)}>
-                          <Pencil />
-                        </Button>
-                        <Button variant="ghost" size="icon-sm" onClick={() => handleDelete(org)}>
-                          <Trash2 />
-                        </Button>
+                    <TableCell className="font-medium">
+                      <div className="flex items-center gap-3">
+                        <PersonAvatar name={org.name} className="size-9" />
+                        {org.name}
                       </div>
                     </TableCell>
+                    <TableCell>{org.industry || "—"}</TableCell>
+                    <TableCell>{org.website ? <WebsiteLink url={org.website} /> : "—"}</TableCell>
+                    <TableCell>{org.email || "—"}</TableCell>
+                    <TableCell>{org.phone || "—"}</TableCell>
+                    <TableCell className="tabular-nums">{org.contactCount ?? 0}</TableCell>
+                    <TableCell className="tabular-nums">{org.dealCount ?? 0}</TableCell>
+                    <TableCell>{renderActions(org)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
-          )}
-        </CardContent>
-      </Card>
+          </div>
+        )}
+      </section>
 
-      {totalPages > 1 && (
-        <div className="flex items-center justify-center gap-2">
-          <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-            Previous
-          </Button>
-          <span className="text-muted-foreground text-sm">
-            Page {page} of {totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            Next
-          </Button>
-        </div>
-      )}
+      <Pager page={page} totalPages={totalPages} onChange={setPage} />
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{editingOrg ? "Edit organization" : "New organization"}</DialogTitle>
             <DialogDescription>
