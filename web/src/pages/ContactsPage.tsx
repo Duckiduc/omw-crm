@@ -36,6 +36,7 @@ import { RelationshipBadge, RelationshipSelect } from "@/components/domain/Relat
 import { TagInput } from "@/components/domain/TagInput";
 import { contactsApi } from "@/lib/api/contacts";
 import { organizationsApi } from "@/lib/api/organizations";
+import { withCurrent } from "@/lib/options";
 import { useToast } from "@/hooks/useToast";
 import { useConfirm } from "@/hooks/useConfirm";
 import { useContactMode } from "@/hooks/useContactMode";
@@ -577,7 +578,10 @@ export default function ContactsPage() {
                             </SelectTrigger>
                             <SelectContent>
                               <SelectItem value="">No organization</SelectItem>
-                              {organizations.map((org) => (
+                              {withCurrent<Pick<Organization, "id" | "name">>(
+                                organizations,
+                                editingContact?.organizationId && { id: editingContact.organizationId, name: editingContact.organizationName ?? "Current organization" },
+                              ).map((org) => (
                                 <SelectItem key={org.id} value={String(org.id)}>
                                   {org.name}
                                 </SelectItem>

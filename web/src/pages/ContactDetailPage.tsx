@@ -26,6 +26,7 @@ import { contactNotesApi } from "@/lib/api/notes";
 import { contactImportantDatesApi } from "@/lib/api/contactImportantDates";
 import { contactRelationshipsApi } from "@/lib/api/contactRelationships";
 import { contactGiftIdeasApi } from "@/lib/api/contactGiftIdeas";
+import { withCurrent } from "@/lib/options";
 import { useToast } from "@/hooks/useToast";
 import { CHECK_IN_FREQUENCY_OPTIONS } from "@/lib/checkInFrequency";
 import type {
@@ -454,7 +455,10 @@ export default function ContactDetailPage() {
                               </SelectTrigger>
                               <SelectContent>
                                 <SelectItem value="">No organization</SelectItem>
-                                {organizations.map((org) => (
+                                {withCurrent<Pick<Organization, "id" | "name">>(
+                                organizations,
+                                contact?.organizationId && { id: contact.organizationId, name: contact.organizationName ?? "Current organization" },
+                              ).map((org) => (
                                   <SelectItem key={org.id} value={String(org.id)}>
                                     {org.name}
                                   </SelectItem>

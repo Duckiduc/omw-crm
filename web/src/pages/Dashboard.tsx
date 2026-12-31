@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ContactMode } from "@/contexts/ContactModeContext";
 import { useAuth } from "@/hooks/useAuth";
+import { useToast } from "@/hooks/useToast";
 import { useContactMode } from "@/hooks/useContactMode";
 import { activitiesApi } from "@/lib/api/activities";
 import { contactImportantDatesApi } from "@/lib/api/contactImportantDates";
@@ -25,6 +26,7 @@ import {
   type Segment,
 } from "@/lib/dashboard";
 import { buildDealColumns } from "@/lib/dealColumns";
+import { moveDeal } from "@/lib/moveDeal";
 import { fetchAll, MAX_PAGE_SIZE } from "@/lib/fetchAll";
 import type { Activity } from "@/lib/types/activity";
 import type { Contact, ContactStatus, UpcomingContactImportantDate } from "@/lib/types/contact";
@@ -276,6 +278,7 @@ function contactSegments({ mode, contacts, checkIns }: DashboardData): Segment[]
 export default function Dashboard() {
   const { user } = useAuth();
   const { mode } = useContactMode();
+  const { showToast } = useToast();
   const [loaded, setLoaded] = useState<DashboardData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -297,6 +300,16 @@ export default function Dashboard() {
   const professional = mode === "professional";
   const columns = useMemo(() => data && (professional ? buildDealColumns(data) : peopleColumns(data)), [data, professional]);
   const people = useMemo(() => (data ? summarizePeople(data) : []), [data]);
+
+  async function handleMove(itemId: string, stageId: string) {
+    const deal = data?.deals.find((d) => `deal-${d.id}` === itemId);
+    const stage = data?.stages.find((s) => String(s.id) === stageId);
+    if (!deal || !stage) return;
+    const failure = await moveDeal(deal, stage, (change) =>
+      setLoaded((current) => current && { ...current, deals: change(current.deals) }),
+    );
+    showToast(failure ?? `Moved to ${stage.name}`, failure ? "error" : "success");
+  }
 
   if (error) {
     return (
@@ -339,6 +352,7 @@ export default function Dashboard() {
       >
         <Board
           columns={columns}
+          onMove={professional ? handleMove : undefined}
           tiles={professional ? DEAL_TILES : PEOPLE_TILES}
           linkCaption="Lines join deals with the same client in neighbouring stages. Dashed red means one of them is past its close date."
         />

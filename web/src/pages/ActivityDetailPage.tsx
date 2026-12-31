@@ -18,6 +18,8 @@ import { contactsApi } from "@/lib/api/contacts";
 import { organizationsApi } from "@/lib/api/organizations";
 import { dealsApi } from "@/lib/api/deals";
 import { activityNotesApi } from "@/lib/api/notes";
+import { toDateInputValue } from "@/lib/dashboard";
+import { withCurrent } from "@/lib/options";
 import { useToast } from "@/hooks/useToast";
 import { cn } from "@/lib/utils";
 import type { Activity } from "@/lib/types/activity";
@@ -92,7 +94,7 @@ export default function ActivityDetailPage() {
       type: activity.type,
       subject: activity.subject,
       description: activity.description ?? "",
-      dueDate: activity.due_date ? activity.due_date.slice(0, 10) : "",
+      dueDate: toDateInputValue(activity.due_date),
       contactId: activity.contact_id ?? undefined,
       organizationId: activity.organization_id ?? undefined,
       dealId: activity.deal_id ?? undefined,
@@ -234,7 +236,10 @@ export default function ActivityDetailPage() {
                             </SelectTrigger>
                             <SelectContent>
                               <SelectItem value="">None</SelectItem>
-                              {contacts.map((contact) => (
+                              {withCurrent<Pick<Contact, "id" | "firstName" | "lastName">>(
+                              contacts,
+                              activity?.contact_id && { id: activity.contact_id, firstName: activity.contact_name ?? "Current contact", lastName: "" },
+                            ).map((contact) => (
                                 <SelectItem key={contact.id} value={String(contact.id)}>
                                   {contact.firstName} {contact.lastName}
                                 </SelectItem>
@@ -262,7 +267,10 @@ export default function ActivityDetailPage() {
                             </SelectTrigger>
                             <SelectContent>
                               <SelectItem value="">None</SelectItem>
-                              {organizations.map((org) => (
+                              {withCurrent<Pick<Organization, "id" | "name">>(
+                              organizations,
+                              activity?.organization_id && { id: activity.organization_id, name: activity.organization_name ?? "Current organization" },
+                            ).map((org) => (
                                 <SelectItem key={org.id} value={String(org.id)}>
                                   {org.name}
                                 </SelectItem>
@@ -290,7 +298,10 @@ export default function ActivityDetailPage() {
                             </SelectTrigger>
                             <SelectContent>
                               <SelectItem value="">None</SelectItem>
-                              {deals.map((deal) => (
+                              {withCurrent<Pick<Deal, "id" | "title">>(
+                              deals,
+                              activity?.deal_id && { id: activity.deal_id, title: activity.deal_title ?? "Current deal" },
+                            ).map((deal) => (
                                 <SelectItem key={deal.id} value={String(deal.id)}>
                                   {deal.title}
                                 </SelectItem>
