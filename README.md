@@ -203,7 +203,7 @@ See [DOCKER.md](DOCKER.md) for containerized production deployment.
 
 ## License
 
-Copyright (C) 2026 Duc
+Copyright (C) 2025-2027 Duc
 
 OMW CRM is free, open source software under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`).
 
