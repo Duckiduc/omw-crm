@@ -203,4 +203,8 @@ See [DOCKER.md](DOCKER.md) for containerized production deployment.
 
 ## License
 
-This project is intended for personal/professional use. Please ensure you have the necessary rights before using in commercial applications.
+Copyright (C) 2026 Duc
+
+OMW CRM is free, open source software under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`).
+
+You can use, change, and share it, including commercially. If you let others use a changed version over a network, you must offer them its source code under the same license.
