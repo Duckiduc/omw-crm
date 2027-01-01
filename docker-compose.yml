@@ -1,3 +1,4 @@
+# Secrets come from .env, which ./init-env.sh creates with random values.
 services:
   # PostgreSQL Database
   db:
@@ -7,9 +8,9 @@ services:
     environment:
       POSTGRES_DB: omw_crm
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "5432:5432"
+      # Only read when the database is first created. See "Upgrading" in DOCKER.md.
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Run ./init-env.sh to create .env}
+    # No published port: only the app container can reach the database.
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./init-scripts:/docker-entrypoint-initdb.d
@@ -35,12 +36,13 @@ services:
       DB_PORT: 5432
       DB_NAME: omw_crm
       DB_USER: postgres
-      DB_PASSWORD: postgres
-      JWT_SECRET: your-super-secret-jwt-key-change-this-in-production-please
+      DB_PASSWORD: ${DB_PASSWORD:?Run ./init-env.sh to create .env}
+      JWT_SECRET: ${JWT_SECRET:?Run ./init-env.sh to create .env}
       JWT_EXPIRES_IN: 7d
-      # Required in production — the admin bootstrap refuses to generate a
-      # random password silently; set this before first run.
-      ADMIN_BOOTSTRAP_PASSWORD: change-me-before-first-run
+      # Only used by `seed:admin` to create the first administrator.
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-}
+    volumes:
+      - uploads_data:/workspace/api/uploads
     depends_on:
       db:
         condition: service_healthy
@@ -52,6 +54,9 @@ services:
 
 volumes:
   postgres_data:
+    driver: local
+  # Contact photos. Without a volume they are lost when the container is replaced.
+  uploads_data:
     driver: local
 
 networks:

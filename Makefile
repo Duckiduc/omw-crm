@@ -4,7 +4,7 @@
 # than in containers — see README.md. Docker is for Postgres in dev and for
 # the full production image (one Deno process, API + built frontend).
 
-.PHONY: help dev dev-db prod build stop clean logs migrate migrate-local \
+.PHONY: help dev dev-db prod sync-db-password build stop clean logs migrate migrate-local \
         seed-admin test db-shell app-shell status restart backup-db restore-db
 
 help: ## Show this help message
@@ -21,19 +21,35 @@ dev: ## Run the api and web dev servers natively (Ctrl+C stops both)
 	(cd web && deno task dev) & \
 	wait
 
-prod: ## Build and start the production container (app + db)
+# No prerequisites, so make only runs this when .env is missing.
+.env:
+	./init-env.sh
+
+prod: .env sync-db-password ## Build and start the production container (app + db)
 	docker-compose up --build -d
 
-build: ## Build the production image without starting it
+# Postgres only reads its password when the database is first created, so an
+# existing database needs to be told about the one in .env.
+sync-db-password: .env ## Set the production database password to the one in .env
+	docker-compose up -d db
+	@for i in $$(seq 60); do \
+		docker-compose exec -T db pg_isready -q -h 127.0.0.1 -U postgres && break; \
+		[ $$i -lt 60 ] || { echo "The database did not start."; exit 1; }; \
+		sleep 1; \
+	done
+	@echo "ALTER USER postgres PASSWORD :'pw';" | docker-compose exec -T db \
+		sh -c 'psql -q -v ON_ERROR_STOP=1 -v pw="$$POSTGRES_PASSWORD" -U postgres -d omw_crm'
+
+build: .env ## Build the production image without starting it
 	docker-compose build
 
 stop: ## Stop all running containers
 	docker-compose -f docker-compose.dev.yml down
-	docker-compose down
+	@[ ! -f .env ] || docker-compose down
 
 clean: ## Stop containers and remove volumes (⚠️  deletes data)
 	docker-compose -f docker-compose.dev.yml down -v
-	docker-compose down -v
+	@[ ! -f .env ] || docker-compose down -v
 	docker system prune -f
 
 logs: ## Show logs from the production app container

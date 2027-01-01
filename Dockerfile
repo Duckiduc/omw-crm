@@ -15,6 +15,8 @@ FROM denoland/deno:2.9.4 AS runtime
 WORKDIR /workspace
 COPY deno.json deno.lock ./
 COPY api/ ./api/
+# Deno needs the config of every workspace member, even the one it doesn't run.
+COPY web/deno.json ./web/deno.json
 COPY --from=web-builder /workspace/web/dist ./web/dist
 RUN cd api && deno cache src/main.ts
 

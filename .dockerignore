@@ -4,6 +4,7 @@ node_modules/
 **/node_modules/
 web/dist/
 web/node_modules/
+.env
 api/.env
 api/.env.test
 web/.env
