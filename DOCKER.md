@@ -18,9 +18,14 @@ Then run the app natively — see the README's "Development" section (or `make d
 ### Production
 
 ```bash
+./init-env.sh                  # creates .env with random secrets
 docker-compose up --build -d
-# or: make prod
+# or, for both steps: make prod
 ```
+
+`.env` holds the database password, the sign-in secret and the first administrator's password. Keep it private and back it up. Without it, `docker-compose` stops with an error instead of falling back to a known password.
+
+If you already have an install, follow [Upgrading](#upgrading-an-install-without-a-env-file) first.
 
 **Production URL:** http://localhost:3002 — serves both the app UI and `/api/*`.
 
@@ -29,8 +34,8 @@ docker-compose up --build -d
 ### Database (PostgreSQL)
 
 - **Image:** postgres:15-alpine
-- **Port:** 5432
-- **Database:** omw_crm / **User:** postgres / **Password:** postgres
+- **Port:** not published in production, so only the app can reach it. Use `make db-shell` to open a shell. The development database is published on 5432.
+- **Database:** omw_crm / **User:** postgres / **Password:** `DB_PASSWORD` from `.env` (`postgres` in development)
 
 ### App (Deno: Hono API + built React/shadcn frontend)
 
@@ -44,9 +49,9 @@ docker-compose up --build -d
 | `ENVIRONMENT` | `development` / `production` |
 | `PORT` | App port (default 3002) |
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Postgres connection |
-| `JWT_SECRET` | Required — sign/verify auth cookies |
+| `JWT_SECRET` | Required — sign/verify auth cookies. The app refuses to start in production with one of the example values from this repository |
 | `JWT_EXPIRES_IN` | Token lifetime (default `7d`) |
-| `ADMIN_BOOTSTRAP_PASSWORD` | **Required in production.** The admin bootstrap refuses to generate a random password silently outside of dev — set this before first run, then change it after logging in. |
+| `ADMIN_BOOTSTRAP_PASSWORD` | **Required in production.** The admin bootstrap refuses to generate a random password silently outside of dev — `./init-env.sh` creates one. Change it after logging in. |
 
 There is no `FRONTEND_URL` or `CORS_ORIGINS` — the unified app is same-origin by construction, so neither is needed.
 
@@ -89,11 +94,29 @@ docker-compose down -v   # ⚠️ also deletes the database volume
 
 All of the above have `make` shortcuts — run `make help` for the full list.
 
+## Upgrading an install without a `.env` file
+
+Earlier versions had fixed secrets in `docker-compose.yml`. Your data stays in place, but everyone has to sign in again. Run these from the project folder:
+
+```bash
+# 1. Save contact photos. Earlier versions kept them inside the container.
+#    An error here means there are none.
+docker cp omw-crm-app:/workspace/api/uploads ./uploads-backup
+
+# 2. Create .env, give the existing database its new password, and restart
+make prod
+make migrate
+
+# 3. Put the photos back, if step 1 saved any
+docker cp ./uploads-backup/. omw-crm-app:/workspace/api/uploads
+```
+
+If the old install could be reached from the internet, also change the password of `admin@omwcrm.local` and check the user list in the admin panel. The old secrets are public.
+
 ## Security Notes
 
 Before deploying to production:
 
-1. Set a strong, random `JWT_SECRET`.
-2. Set `ADMIN_BOOTSTRAP_PASSWORD` to something you'll actually use, then change it after first login via the Profile page.
-3. Change the database password from the `postgres`/`postgres` default.
-4. Put the app behind HTTPS (reverse proxy / load balancer) — cookies are marked `secure` in production, so they won't be sent over plain HTTP.
+1. Create `.env` with `./init-env.sh`, so every secret is random.
+2. Change the administrator's password after the first login, via the Profile page.
+3. Put the app behind HTTPS (reverse proxy / load balancer) — cookies are marked `secure` in production, so they won't be sent over plain HTTP.

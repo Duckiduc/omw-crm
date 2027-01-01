@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { pool, withTransaction } from "./client.ts";
 import { seedDealStagesForUser } from "./seedDefaults.ts";
-import { env } from "../config/env.ts";
+import { env, isPublishedAdminPassword } from "../config/env.ts";
 
 const ADMIN_EMAIL = "admin@omwcrm.local";
 const SALT_ROUNDS = 12;
@@ -36,6 +36,8 @@ export async function seedAdmin(): Promise<void> {
       );
     }
     password = generateRandomPassword();
+  } else if (env.isProduction && isPublishedAdminPassword(password)) {
+    throw new Error("ADMIN_BOOTSTRAP_PASSWORD is a published example value. Set another one.");
   }
 
   const hashedPassword = await bcrypt.hash(password, SALT_ROUNDS);
