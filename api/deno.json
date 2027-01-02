@@ -4,6 +4,7 @@
     "start": "deno run --env-file=.env -A src/main.ts",
     "migrate": "deno run --env-file=.env -A src/db/migrate.ts",
     "seed:admin": "deno run --env-file=.env -A src/db/seedAdmin.ts",
+    "seed:demo": "deno run --env-file=.env -A src/db/seedDemo.ts",
     "test": "deno test --env-file=.env.test -A tests/"
   },
   "imports": {

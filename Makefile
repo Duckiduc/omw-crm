@@ -5,7 +5,7 @@
 # the full production image (one Deno process, API + built frontend).
 
 .PHONY: help dev dev-db prod sync-db-password build stop clean logs migrate migrate-local \
-        seed-admin test db-shell app-shell status restart backup-db restore-db
+        seed-admin seed-demo test db-shell app-shell status restart backup-db restore-db
 
 help: ## Show this help message
 	@echo "OMW CRM Commands:"
@@ -66,6 +66,9 @@ migrate-local: ## Run database migrations against a local dev database
 
 seed-admin: ## Bootstrap the default admin user (local dev)
 	cd api && deno task seed:admin
+
+seed-demo: ## Add a demo account with sample data (local dev, safe to rerun)
+	cd api && deno task seed:demo
 
 test: ## Run the backend test suite
 	cd api && deno task test

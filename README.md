@@ -98,6 +98,12 @@ This app runs entirely on **Deno** — one runtime, no Node.js required — as a
 
    In development this prints a one-time random password — copy it immediately, it's shown only once. (In production, set `ADMIN_BOOTSTRAP_PASSWORD` beforehand instead — see [DOCKER.md](DOCKER.md).)
 
+   To explore the app with sample data, add a demo account (rerunning resets it):
+
+   ```bash
+   deno task seed:demo
+   ```
+
 7. **Start the dev servers**
 
    In two terminals (or `make dev` from the repo root to run both at once):
