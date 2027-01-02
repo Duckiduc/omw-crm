@@ -1,31 +1,22 @@
 import { query } from "../db/client.ts";
-import type { SystemSettingRow } from "../types/db.ts";
 
-export async function getSystemSetting(
-  settingKey: string,
-  defaultValue: string | null = null,
-): Promise<string | null> {
-  const rows = await query<Pick<SystemSettingRow, "setting_value">>(
+/** Installation-wide values that aren't part of the workspace itself. */
+export async function getSystemSetting(key: string): Promise<string | null> {
+  const rows = await query<{ setting_value: string }>(
     "SELECT setting_value FROM system_settings WHERE setting_key = $1",
-    [settingKey],
+    [key],
   );
-  return rows.length === 0 ? defaultValue : rows[0].setting_value;
+  return rows[0]?.setting_value ?? null;
 }
 
-export async function isRegistrationEnabled(): Promise<boolean> {
-  const value = await getSystemSetting("registration_enabled", "true");
-  return value === "true";
+export async function setSystemSetting(key: string, value: string): Promise<void> {
+  await query(
+    `INSERT INTO system_settings (setting_key, setting_value) VALUES ($1, $2)
+     ON CONFLICT (setting_key) DO UPDATE SET setting_value = $2, updated_at = NOW()`,
+    [key, value],
+  );
 }
 
-export async function getMaxUsers(): Promise<number> {
-  const value = await getSystemSetting("max_users", "0");
-  return parseInt(value ?? "0", 10) || 0;
-}
-
-export async function isUserLimitReached(): Promise<boolean> {
-  const maxUsers = await getMaxUsers();
-  if (maxUsers === 0) return false;
-
-  const rows = await query<{ total: string }>("SELECT COUNT(*) AS total FROM users");
-  return parseInt(rows[0].total, 10) >= maxUsers;
+export async function deleteSystemSetting(key: string): Promise<void> {
+  await query("DELETE FROM system_settings WHERE setting_key = $1", [key]);
 }

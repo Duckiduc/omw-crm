@@ -1,19 +1,36 @@
 import type { TxQuery } from "./client.ts";
+import type { Language } from "../types/db.ts";
 
-const DEFAULT_DEAL_STAGES = [
-  { name: "Lead", order_index: 1 },
-  { name: "Qualified", order_index: 2 },
-  { name: "Proposal", order_index: 3 },
-  { name: "Negotiation", order_index: 4 },
-  { name: "Won", order_index: 5 },
-  { name: "Lost", order_index: 6 },
-];
+const STAGES = {
+  en: ["Lead", "Qualified", "Proposal", "Negotiation", "Won", "Lost"],
+  fr: ["Piste", "Qualifiée", "Proposition", "Négociation", "Gagnée", "Perdue"],
+};
+const KINDS = ["open", "open", "open", "open", "won", "lost"];
+const PROBABILITIES = [20, 40, 60, 80, 100, 0];
 
-export async function seedDealStagesForUser(tx: TxQuery, userId: number): Promise<void> {
-  for (const stage of DEFAULT_DEAL_STAGES) {
+const LOST_REASONS = {
+  en: ["Price", "Chose a competitor", "Project cancelled", "No answer", "Other"],
+  fr: ["Prix", "Concurrent choisi", "Projet abandonné", "Sans réponse", "Autre"],
+};
+
+export async function createWorkspace(tx: TxQuery, name: string, language: Language): Promise<number> {
+  const [workspace] = await tx<{ id: number }>(
+    "INSERT INTO workspaces (name, language) VALUES ($1, $2) RETURNING id",
+    [name, language],
+  );
+  for (const [i, stage] of STAGES[language].entries()) {
     await tx(
-      "INSERT INTO deal_stages (name, order_index, user_id) VALUES ($1, $2, $3)",
-      [stage.name, stage.order_index, userId],
+      `INSERT INTO deal_stages (name, order_index, kind, default_probability, workspace_id)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [stage, i + 1, KINDS[i], PROBABILITIES[i], workspace.id],
     );
   }
+  for (const [i, label] of LOST_REASONS[language].entries()) {
+    await tx("INSERT INTO lost_reasons (label, order_index, workspace_id) VALUES ($1, $2, $3)", [
+      label,
+      i + 1,
+      workspace.id,
+    ]);
+  }
+  return workspace.id;
 }

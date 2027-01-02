@@ -2,20 +2,7 @@ import { assertEquals, assertExists, assertNotEquals } from "@std/assert";
 import app from "../src/app.ts";
 import { pool } from "../src/db/client.ts";
 import { resetDb } from "./_helpers/testDb.ts";
-
-function extractCookie(response: Response): string {
-  return (response.headers.get("set-cookie") ?? "").split(";")[0];
-}
-
-async function registerUser(email: string) {
-  const res = await app.request("/api/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password: "password123", firstName: "T", lastName: "U" }),
-  });
-  const body = await res.json();
-  return { cookie: extractCookie(res), userId: body.user.id as number };
-}
+import { createUser } from "./_helpers/users.ts";
 
 async function createContact(cookie: string) {
   const res = await app.request("/api/contacts", {
@@ -44,8 +31,8 @@ Deno.test("contact photo upload", async (t) => {
 
   await t.step("unrelated user gets 404", async () => {
     await resetDb();
-    const owner = await registerUser("owner@example.com");
-    const other = await registerUser("other@example.com");
+    const owner = await createUser("owner@example.com");
+    const other = await createUser("other@example.com");
     const contact = await createContact(owner.cookie);
 
     const res = await app.request(`/api/contacts/${contact.id}/photo`, {
@@ -58,7 +45,7 @@ Deno.test("contact photo upload", async (t) => {
 
   await t.step("rejects non-image type", async () => {
     await resetDb();
-    const owner = await registerUser("owner@example.com");
+    const owner = await createUser("owner@example.com");
     const contact = await createContact(owner.cookie);
 
     const res = await app.request(`/api/contacts/${contact.id}/photo`, {
@@ -71,7 +58,7 @@ Deno.test("contact photo upload", async (t) => {
 
   await t.step("rejects oversized file", async () => {
     await resetDb();
-    const owner = await registerUser("owner@example.com");
+    const owner = await createUser("owner@example.com");
     const contact = await createContact(owner.cookie);
 
     const big = new Uint8Array(6 * 1024 * 1024);
@@ -85,7 +72,7 @@ Deno.test("contact photo upload", async (t) => {
 
   await t.step("upload, serve, replace, and delete", async () => {
     await resetDb();
-    const owner = await registerUser("owner@example.com");
+    const owner = await createUser("owner@example.com");
     const contact = await createContact(owner.cookie);
 
     const uploadRes = await app.request(`/api/contacts/${contact.id}/photo`, {

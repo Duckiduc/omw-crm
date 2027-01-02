@@ -1,33 +1,33 @@
 import { Hono } from "hono";
-import { query, withTransaction } from "../db/client.ts";
-import { authenticateToken } from "../middleware/auth.ts";
-import { jsonValidator, queryValidator } from "../utils/validate.ts";
-import { buildUpdateQuery } from "../utils/buildUpdateQuery.ts";
-import { toDateOnly } from "../utils/formatDate.ts";
-import {
-  createContactSchema,
-  importContactsSchema,
-  listContactsQuerySchema,
-  updateContactSchema,
-} from "../schemas/contacts.schema.ts";
-import {
-  decodeText,
-  ImportFileError,
-  nameKey,
-  parseContactsFile,
-  phoneKey,
-} from "../utils/importContacts.ts";
-import type { AppVariables } from "../types/hono.ts";
+import { z } from "zod";
+import { query, type TxQuery, withTransaction } from "../db/client.ts";
+import { authenticateToken, requireAdmin } from "../middleware/auth.ts";
+import { createContactSchema, listContactsQuerySchema, updateContactSchema } from "../schemas/contacts.schema.ts";
 import type { ContactRow } from "../types/db.ts";
+import type { AppVariables, SessionUser } from "../types/hono.ts";
+import {
+  assertCanEdit,
+  assertRole,
+  checkLinks,
+  checkNewOwner,
+  contactEditable,
+  getContact,
+  inScope,
+  visibleContacts,
+} from "../utils/access.ts";
+import { audit, changes } from "../utils/audit.ts";
+import { buildUpdateQuery } from "../utils/buildUpdateQuery.ts";
+import { BOM, csvLine, separatorFor } from "../utils/csv.ts";
+import { contactDuplicates, rejectDuplicates } from "../utils/duplicates.ts";
+import { badRequest, idParam, notFound } from "../utils/errors.ts";
+import { toDateOnly } from "../utils/formatDate.ts";
+import { matches, paginate, Params } from "../utils/list.ts";
+import { applyObjections, erasePerson, rememberObjection } from "../utils/privacy.ts";
+import { deleteStoredFiles, photosDir, storeFile } from "../utils/storage.ts";
+import { jsonValidator, queryValidator } from "../utils/validate.ts";
 
 const contacts = new Hono<{ Variables: AppVariables }>();
 contacts.use(authenticateToken);
-
-interface ContactWithShareRow extends ContactRow {
-  organization_name?: string | null;
-  is_shared_with_me: boolean;
-  permission?: string | null;
-}
 
 const FIELD_MAP: Record<string, string> = {
   firstName: "first_name",
@@ -35,6 +35,9 @@ const FIELD_MAP: Record<string, string> = {
   organizationId: "organization_id",
   howWeMet: "how_we_met",
   checkInFrequencyDays: "check_in_frequency_days",
+  dataSource: "data_source",
+  ownerId: "owner_id",
+  position: '"position"',
 };
 
 const PHOTO_TYPES: Record<string, string> = {
@@ -44,32 +47,22 @@ const PHOTO_TYPES: Record<string, string> = {
   "image/gif": "gif",
 };
 const MAX_PHOTO_SIZE = 5 * 1024 * 1024;
-const UPLOADS_DIR = new URL("../../uploads/contacts", import.meta.url).pathname;
 
-async function getEditableContact(id: string, userId: number) {
-  const rows = await query<
-    { id: number; user_id: number; permission: string | null; photo_url: string | null }
-  >(
-    `SELECT c.id, c.user_id, c.photo_url, s.permissions AS permission
-     FROM contacts c
-     LEFT JOIN shares s ON s.item_type = 'contact' AND s.item_id = c.id AND s.shared_with_user_id = $2
-     WHERE c.id = $1 AND (c.user_id = $2 OR s.id IS NOT NULL)`,
-    [id, userId],
-  );
-  return rows[0] ?? null;
-}
+type Listed = ContactRow & {
+  can_edit?: boolean;
+  owner_name?: string;
+  organization_name?: string | null;
+  email_permission?: string;
+  phone_permission?: string;
+};
 
-function canEditContact(contact: { user_id: number; permission: string | null }, userId: number) {
-  return contact.user_id === userId || contact.permission === "write";
-}
+const FROM = `contacts c LEFT JOIN organizations o ON o.id = c.organization_id JOIN users u ON u.id = c.owner_id`;
+const columnsFor = (user: SessionUser) => `c.*, o.name AS organization_name,
+  u.first_name || ' ' || u.last_name AS owner_name, ${contactEditable(user)} AS can_edit,
+  contact_permission(c.id, c.audience, 'email') AS email_permission,
+  contact_permission(c.id, c.audience, 'phone') AS phone_permission`;
 
-function toDto(contact: ContactWithShareRow | ContactRow) {
-  const shareFields = "is_shared_with_me" in contact
-    ? {
-      isSharedWithMe: contact.is_shared_with_me,
-      permission: contact.permission ?? undefined,
-    }
-    : {};
+function toDto(contact: Listed) {
   return {
     id: contact.id,
     firstName: contact.first_name,
@@ -78,485 +71,420 @@ function toDto(contact: ContactWithShareRow | ContactRow) {
     phone: contact.phone,
     position: contact.position,
     organizationId: contact.organization_id,
-    organizationName: "organization_name" in contact ? contact.organization_name : undefined,
+    organizationName: contact.organization_name,
     notes: contact.notes,
-    tags: contact.tags ?? [],
-    status: contact.status ?? "all_good",
-    category: contact.category ?? "professional",
+    tags: contact.tags,
+    status: contact.status,
+    category: contact.category,
     relationship: contact.relationship,
     birthday: toDateOnly(contact.birthday),
     howWeMet: contact.how_we_met,
     lastContactedAt: contact.last_contacted_at,
     checkInFrequencyDays: contact.check_in_frequency_days,
     photoUrl: contact.photo_url,
+    dataSource: contact.data_source,
+    audience: contact.audience,
+    emailPermission: contact.email_permission,
+    phonePermission: contact.phone_permission,
+    anonymisedAt: contact.anonymised_at,
+    ownerId: contact.owner_id,
+    ownerName: contact.owner_name,
+    canEdit: contact.can_edit,
     createdAt: contact.created_at,
     updatedAt: contact.updated_at,
-    ...shareFields,
   };
 }
 
-function processTags(tags: string[] | undefined): string[] {
-  if (!tags) return [];
-  return [...new Set(tags.map((t) => t.trim()).filter(Boolean))];
+async function readContact(user: SessionUser, id: number) {
+  const [row] = await query<Listed>(
+    `SELECT ${columnsFor(user)} FROM ${FROM} WHERE c.id = $1 AND ${visibleContacts(user)}`,
+    [id],
+  );
+  if (!row) throw notFound("Contact");
+  return toDto(row);
+}
+
+export function processTags(tags: string[] | undefined): string[] {
+  return [...new Set((tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
+}
+
+type Filters = Omit<z.infer<typeof listContactsQuerySchema>, "page" | "limit">;
+
+function conditions(user: SessionUser, filters: Filters, params: Params): string[] {
+  const where = [visibleContacts(user), inScope(user, filters.scope, "c.owner_id")];
+  if (filters.search) where.push(matches(filters.search, "c", params));
+  if (filters.tags) where.push(`c.tags && ${params.add(filters.tags.split(",").map((t) => t.trim()).filter(Boolean))}`);
+  if (filters.status) where.push(`c.status = ${params.add(filters.status)}`);
+  if (filters.category) where.push(`c.category = ${params.add(filters.category)}`);
+  if (filters.ownerId) where.push(`c.owner_id = ${params.add(filters.ownerId)}`);
+  if (filters.organizationId) where.push(`c.organization_id = ${params.add(filters.organizationId)}`);
+  if (filters.reachableBy) {
+    const channel = filters.reachableBy;
+    where.push(
+      `c.${channel} IS NOT NULL AND c.anonymised_at IS NULL
+       AND contact_permission(c.id, c.audience, '${channel}') IN ('allowed', 'consented')`,
+    );
+  }
+  return where;
 }
 
 contacts.get("/", queryValidator(listContactsQuerySchema), async (c) => {
   const user = c.get("user");
-  const { page = 1, limit = 20, search, tags, status, category } = c.req.valid("query");
-  const offset = (page - 1) * limit;
-
-  let countSql = `
-    SELECT COUNT(*) AS count
-    FROM contacts c
-    LEFT JOIN shares s ON s.item_type = 'contact' AND s.item_id = c.id AND s.shared_with_user_id = $1
-    WHERE (c.user_id = $1 OR s.id IS NOT NULL)
-  `;
-  let dataSql = `
-    SELECT c.*, org.name AS organization_name,
-           CASE WHEN c.user_id = $1 THEN false ELSE true END AS is_shared_with_me,
-           s.permissions AS permission
-    FROM contacts c
-    LEFT JOIN organizations org ON c.organization_id = org.id
-    LEFT JOIN shares s ON s.item_type = 'contact' AND s.item_id = c.id AND s.shared_with_user_id = $1
-    WHERE (c.user_id = $1 OR s.id IS NOT NULL)
-  `;
-
-  const params: unknown[] = [user.id];
-
-  if (search) {
-    const condition = ` AND (
-      c.first_name ILIKE $${params.length + 1} OR
-      c.last_name ILIKE $${params.length + 1} OR
-      c.email ILIKE $${params.length + 1} OR
-      c.phone ILIKE $${params.length + 1} OR
-      array_to_string(c.tags, ' ') ILIKE $${params.length + 1}
-    )`;
-    countSql += condition;
-    dataSql += condition;
-    params.push(`%${search}%`);
-  }
-
-  if (tags) {
-    const tagArray = tags.split(",").map((t) => t.trim()).filter(Boolean);
-    const condition = ` AND c.tags && $${params.length + 1}`;
-    countSql += condition;
-    dataSql += condition;
-    params.push(tagArray);
-  }
-
-  if (status) {
-    const condition = ` AND c.status = $${params.length + 1}`;
-    countSql += condition;
-    dataSql += condition;
-    params.push(status);
-  }
-
-  if (category) {
-    const condition = ` AND c.category = $${params.length + 1}`;
-    countSql += condition;
-    dataSql += condition;
-    params.push(category);
-  }
-
-  const countParams = [...params];
-  dataSql += ` ORDER BY c.created_at DESC, c.id DESC LIMIT $${params.length + 1} OFFSET $${
-    params.length + 2
-  }`;
-  params.push(limit, offset);
-
-  const [countRows, dataRows] = await Promise.all([
-    query<{ count: string }>(countSql, countParams),
-    query<ContactWithShareRow>(dataSql, params),
-  ]);
-
-  const total = parseInt(countRows[0].count, 10);
-  const totalPages = Math.ceil(total / limit);
-
-  return c.json({
-    contacts: dataRows.map(toDto),
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages,
-      hasNext: page < totalPages,
-      hasPrev: page > 1,
-    },
-  });
+  const { page, limit, ...filters } = c.req.valid("query");
+  const params = new Params();
+  const { rows, pagination } = await paginate<Listed>({
+    select: columnsFor(user),
+    from: FROM,
+    countFrom: "contacts c",
+    where: conditions(user, filters, params),
+    orderBy: filters.search ? "c.last_name, c.first_name, c.id" : "c.created_at DESC, c.id DESC",
+    params,
+  }, { page, limit });
+  return c.json({ contacts: rows.map(toDto), pagination });
 });
 
 contacts.get("/tags/all", async (c) => {
-  const user = c.get("user");
   const rows = await query<{ tag: string }>(
-    `SELECT DISTINCT unnest(tags) AS tag FROM contacts WHERE user_id = $1 AND tags IS NOT NULL ORDER BY tag`,
-    [user.id],
+    `SELECT tag FROM contacts c, unnest(c.tags) AS tag WHERE c.tags <> '{}' AND ${visibleContacts(c.get("user"))}
+     GROUP BY tag ORDER BY COUNT(*) DESC, tag LIMIT 200`,
   );
-  return c.json({ tags: rows.map((r) => r.tag).filter(Boolean) });
+  return c.json({ tags: rows.map((r) => r.tag) });
 });
 
 contacts.get("/overdue-check-ins", async (c) => {
   const user = c.get("user");
   const rows = await query<ContactRow>(
-    `SELECT * FROM contacts
-     WHERE user_id = $1 AND category = 'personal' AND check_in_frequency_days IS NOT NULL
-       AND (last_contacted_at IS NULL OR last_contacted_at < NOW() - (check_in_frequency_days || ' days')::interval)
-     ORDER BY last_contacted_at ASC NULLS FIRST
-     LIMIT 10`,
-    [user.id],
+    `SELECT c.* FROM contacts c
+     WHERE ${visibleContacts(user)} AND c.category = 'personal' AND c.check_in_frequency_days IS NOT NULL
+       AND (c.last_contacted_at IS NULL OR c.last_contacted_at < NOW() - make_interval(days => c.check_in_frequency_days))
+     ORDER BY c.last_contacted_at ASC NULLS FIRST LIMIT 10`,
   );
   return c.json(rows.map(toDto));
 });
 
+/**
+ * A prospecting list as CSV. The channel is required, because people who
+ * objected to it, or never agreed when they had to, must not be on the list.
+ */
+contacts.get("/export", queryValidator(listContactsQuerySchema.required({ reachableBy: true })), async (c) => {
+  const user = c.get("user");
+  assertRole(user, "admin", "manager");
+  const { page: _page, limit: _limit, ...filters } = c.req.valid("query");
+  const params = new Params();
+  const where = conditions(user, { ...filters, category: "professional" }, params);
+  const channel = filters.reachableBy;
+  const rows = await query<Record<string, unknown>>(
+    `SELECT c.id, c.first_name, c.last_name, c.${channel}, c."position", o.name AS company, c.tags, c.data_source
+     FROM ${FROM} WHERE ${where.join(" AND ")} ORDER BY c.last_name, c.first_name, c.id`,
+    params.values,
+  );
+  await audit(user, { action: "export", type: "contact_list", new: { channel, count: rows.length } });
+  const separator = separatorFor(user.language ?? user.workspace.language);
+  const header = ["id", "first_name", "last_name", channel, "position", "company", "tags", "data_source"];
+  const text = BOM + csvLine(header, separator) +
+    rows.map((row) => csvLine(header.map((key) => row[key]), separator)).join("");
+  return c.body(text, 200, {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": `attachment; filename="contacts-${channel}.csv"`,
+  });
+});
+
+/** Professional contacts need a last name and one way to place them. Personal ones only need a name. */
+function checkRequired(contact: {
+  category: string;
+  firstName: string;
+  lastName: string;
+  email?: string | null;
+  phone?: string | null;
+  organizationId?: number | null;
+}) {
+  if (contact.category === "personal") {
+    if (!contact.firstName && !contact.lastName) throw badRequest("name_required", "Write a name");
+    return;
+  }
+  if (!contact.lastName) throw badRequest("last_name_required", "Last name is required");
+  if (!contact.email && !contact.phone && !contact.organizationId) {
+    throw badRequest("contact_detail_required", "Add an email, a phone number or a company");
+  }
+}
+
+/** Ends the job at the former company and starts the new one. The history stays where it happened. */
+async function recordJob(tx: TxQuery, contact: ContactRow, formerOrganizationId: number | null) {
+  if (formerOrganizationId !== null && formerOrganizationId !== contact.organization_id) {
+    await tx(
+      "UPDATE contact_employments SET ended_on = CURRENT_DATE WHERE contact_id = $1 AND organization_id = $2 AND ended_on IS NULL",
+      [contact.id, formerOrganizationId],
+    );
+  }
+  if (contact.organization_id === null) return;
+  const current = await tx(
+    `UPDATE contact_employments SET "position" = $3
+     WHERE contact_id = $1 AND organization_id = $2 AND ended_on IS NULL RETURNING id`,
+    [contact.id, contact.organization_id, contact.position],
+  );
+  if (current.length === 0) {
+    await tx(
+      `INSERT INTO contact_employments (contact_id, organization_id, "position", started_on)
+       VALUES ($1, $2, $3, CURRENT_DATE)`,
+      [contact.id, contact.organization_id, contact.position],
+    );
+  }
+}
+
 contacts.post("/", jsonValidator(createContactSchema), async (c) => {
   const user = c.get("user");
   const body = c.req.valid("json");
+  const personal = body.category === "personal";
+  if (personal && !user.workspace.personal_mode) throw badRequest("personal_mode_off", "Personal contacts are turned off");
+  checkRequired(body);
+  await checkLinks(user, { organizationId: body.organizationId });
+  if (!personal) await checkNewOwner(user, body.ownerId);
+  if (!body.allowDuplicate) rejectDuplicates(await contactDuplicates(user, body));
 
-  if (body.organizationId) {
-    const org = await query<{ id: number }>(
-      "SELECT id FROM organizations WHERE id = $1 AND user_id = $2",
-      [body.organizationId, user.id],
+  const id = await withTransaction(async (tx) => {
+    const [created] = await tx<ContactRow>(
+      `INSERT INTO contacts (first_name, last_name, email, phone, "position", organization_id, notes, tags, status,
+         category, relationship, birthday, how_we_met, check_in_frequency_days, data_source, audience, owner_id, workspace_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING *`,
+      [
+        body.firstName,
+        body.lastName,
+        body.email || null,
+        body.phone || null,
+        body.position || null,
+        body.organizationId || null,
+        body.notes || null,
+        processTags(body.tags),
+        body.status ?? "all_good",
+        body.category,
+        body.relationship || null,
+        body.birthday || null,
+        body.howWeMet || null,
+        body.checkInFrequencyDays ?? null,
+        body.dataSource || null,
+        body.audience ?? "professional",
+        personal ? user.id : body.ownerId ?? user.id,
+        user.workspace_id,
+      ],
     );
-    if (org.length === 0) {
-      return c.json({ message: "Invalid organization ID" }, 400);
+    await recordJob(tx, created, null);
+    await applyObjections(tx, user, [created.id]);
+    if (!personal) {
+      const name = `${created.first_name} ${created.last_name}`.trim();
+      await audit(user, { action: "create", type: "contact", id: created.id, new: { name } }, tx);
     }
-  }
-
-  const [created] = await query<ContactRow>(
-    `INSERT INTO contacts (
-       first_name, last_name, email, phone, position, organization_id, notes, tags, status,
-       category, relationship, birthday, how_we_met, check_in_frequency_days, user_id
-     )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-     RETURNING *`,
-    [
-      body.firstName,
-      body.lastName ?? "",
-      body.email || null,
-      body.phone || null,
-      body.position || null,
-      body.organizationId || null,
-      body.notes || null,
-      processTags(body.tags),
-      body.status ?? "all_good",
-      body.category ?? "professional",
-      body.relationship || null,
-      body.birthday || null,
-      body.howWeMet || null,
-      body.checkInFrequencyDays ?? null,
-      user.id,
-    ],
-  );
-
-  return c.json(toDto(created), 201);
-});
-
-/** Reads an export file and returns its contacts for review. Saves nothing. */
-contacts.post("/import/preview", async (c) => {
-  const user = c.get("user");
-  const body = await c.req.parseBody();
-  const file = body.file;
-  if (!(file instanceof File)) {
-    return c.json({ message: "Choose a file to import" }, 400);
-  }
-
-  let parsed;
-  try {
-    parsed = parseContactsFile(decodeText(new Uint8Array(await file.arrayBuffer())));
-  } catch (error) {
-    if (error instanceof ImportFileError) return c.json({ message: error.message }, 400);
-    throw error;
-  }
-
-  const existing = await query<
-    Pick<ContactRow, "first_name" | "last_name" | "email" | "phone">
-  >(
-    `SELECT first_name, last_name, email, phone FROM contacts
-     WHERE user_id = $1 OR id IN (
-       SELECT item_id FROM shares WHERE item_type = 'contact' AND shared_with_user_id = $1
-     )`,
-    [user.id],
-  );
-
-  // Everyone seen so far: saved contacts first, then the file's own rows.
-  const byEmail = new Map<string, string>();
-  const byPhone = new Map<string, string>();
-  const byName = new Map<string, string>();
-  const remember = (
-    contact: { firstName: string; lastName: string; email?: string | null; phone?: string | null },
-    source: string,
-  ) => {
-    const label = `${`${contact.firstName} ${contact.lastName}`.trim()} ${source}`;
-    const phone = phoneKey(contact.phone);
-    const name = nameKey(contact.firstName, contact.lastName);
-    if (contact.email && !byEmail.has(contact.email.toLowerCase())) {
-      byEmail.set(contact.email.toLowerCase(), label);
-    }
-    if (phone && !byPhone.has(phone)) byPhone.set(phone, label);
-    if (!byName.has(name)) byName.set(name, label);
-  };
-  for (const row of existing) {
-    remember({ ...row, firstName: row.first_name, lastName: row.last_name }, "in your contacts");
-  }
-
-  const rows = parsed.contacts.map((contact) => {
-    const email = contact.email && byEmail.get(contact.email);
-    const phone = byPhone.get(phoneKey(contact.phone) ?? "");
-    const name = byName.get(nameKey(contact.firstName, contact.lastName));
-    const duplicate = email
-      ? `Same email as ${email}`
-      : phone
-      ? `Same phone as ${phone}`
-      : name
-      ? `Same name as ${name}`
-      : null;
-    remember(contact, "in this file");
-    return { ...contact, duplicate };
+    return created.id;
   });
-
-  return c.json({ contacts: rows, skipped: parsed.skipped });
-});
-
-contacts.post("/import", jsonValidator(importContactsSchema), async (c) => {
-  const user = c.get("user");
-  const { category, createOrganizations, contacts: rows } = c.req.valid("json");
-
-  const result = await withTransaction(async (tx) => {
-    const known = await tx<{ id: number; name: string }>(
-      "SELECT id, name FROM organizations WHERE user_id = $1 ORDER BY id DESC",
-      [user.id],
-    );
-    const organizationIds = new Map(known.map((org) => [org.name.trim().toLowerCase(), org.id]));
-
-    const missing = new Map<string, string>();
-    for (const { organization } of rows) {
-      const key = organization?.toLowerCase();
-      if (organization && key && !organizationIds.has(key) && !missing.has(key)) {
-        missing.set(key, organization);
-      }
-    }
-    if (createOrganizations && missing.size > 0) {
-      const created = await tx<{ id: number; name: string }>(
-        `INSERT INTO organizations (name, user_id)
-         SELECT name, $2 FROM jsonb_array_elements_text($1::jsonb) AS name
-         RETURNING id, name`,
-        [JSON.stringify([...missing.values()]), user.id],
-      );
-      for (const org of created) organizationIds.set(org.name.toLowerCase(), org.id);
-    }
-
-    const records = rows.map((row) => {
-      const organizationId = organizationIds.get(row.organization?.toLowerCase() ?? "") ?? null;
-      const notes = [
-        row.notes,
-        // Not linked to an organization, so keep the name somewhere.
-        row.organization && organizationId === null && `Company: ${row.organization}`,
-      ].filter(Boolean).join("\n");
-      return {
-        first_name: row.firstName,
-        last_name: row.lastName,
-        email: row.email || null,
-        phone: row.phone || null,
-        position: row.position || null,
-        organization_id: organizationId,
-        notes: notes || null,
-        tags: processTags(row.tags),
-        status: row.status ?? "all_good",
-        relationship: row.relationship ?? null,
-        birthday: row.birthday ?? null,
-        how_we_met: row.howWeMet || null,
-      };
-    });
-
-    const columns = `first_name, last_name, email, phone, "position", organization_id, notes, tags,
-      status, relationship, birthday, how_we_met`;
-    const inserted = await tx<{ id: number }>(
-      `INSERT INTO contacts (${columns}, category, user_id)
-       SELECT ${columns}, $2, $3
-       FROM jsonb_to_recordset($1::jsonb) AS r(
-         first_name text, last_name text, email text, phone text, "position" text,
-         organization_id int, notes text, tags text[], status text, relationship text,
-         birthday date, how_we_met text
-       )
-       RETURNING id`,
-      [JSON.stringify(records), category, user.id],
-    );
-
-    return {
-      imported: inserted.length,
-      organizationsCreated: createOrganizations ? missing.size : 0,
-    };
-  });
-
-  return c.json(result, 201);
+  return c.json(await readContact(user, id), 201);
 });
 
 contacts.get("/:id", async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
-
-  const rows = await query<ContactWithShareRow>(
-    `SELECT c.*, org.name AS organization_name,
-            CASE WHEN c.user_id = $1 THEN false ELSE true END AS is_shared_with_me,
-            s.permissions AS permission
-     FROM contacts c
-     LEFT JOIN organizations org ON c.organization_id = org.id
-     LEFT JOIN shares s ON s.item_type = 'contact' AND s.item_id = c.id AND s.shared_with_user_id = $1
-     WHERE c.id = $2 AND (c.user_id = $1 OR s.id IS NOT NULL)`,
-    [user.id, id],
-  );
-
-  if (rows.length === 0) {
-    return c.json({ message: "Contact not found" }, 404);
-  }
-  return c.json(toDto(rows[0]));
+  const contact = await readContact(user, idParam(c));
+  const [jobs, permissions] = await Promise.all([
+    query(
+      `SELECT e.organization_id AS "organizationId", o.name AS "organizationName", e."position",
+         e.started_on::text AS "startedOn", e.ended_on::text AS "endedOn"
+       FROM contact_employments e JOIN organizations o ON o.id = e.organization_id
+       WHERE e.contact_id = $1 ORDER BY e.ended_on DESC NULLS FIRST, e.id DESC`,
+      [contact.id],
+    ),
+    query(
+      `SELECT p.id, p.channel, p.status, p.source, p.wording, p.decided_on::text AS "decidedOn",
+         p.expires_on::text AS "expiresOn", u.first_name || ' ' || u.last_name AS "userName"
+       FROM contact_permissions p LEFT JOIN users u ON u.id = p.user_id WHERE p.contact_id = $1 ORDER BY p.id DESC`,
+      [contact.id],
+    ),
+  ]);
+  return c.json({ ...contact, jobs, permissions });
 });
 
 contacts.put("/:id", jsonValidator(updateContactSchema), async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
+  const existing = await getContact(user, idParam(c));
+  assertCanEdit(existing);
   const updates = c.req.valid("json");
-
-  const existing = await getEditableContact(id, user.id);
-  if (!existing) {
-    return c.json({ message: "Contact not found" }, 404);
+  if (Object.keys(updates).length === 0) throw badRequest("nothing_to_update", "No valid fields to update");
+  const personal = existing.category === "personal";
+  // Only checked when the name changes, so an imported contact without one can still be tagged.
+  if (updates.lastName === "" && !personal) throw badRequest("last_name_required", "Last name is required");
+  if (personal && updates.ownerId !== undefined && updates.ownerId !== user.id) {
+    throw badRequest("personal_contact", "A personal contact stays with you");
   }
-  if (!canEditContact(existing, user.id)) {
-    return c.json({ message: "You don't have permission to edit this contact" }, 403);
+  if (updates.organizationId && updates.organizationId !== existing.organization_id) {
+    await checkLinks(user, { organizationId: updates.organizationId });
   }
+  await checkNewOwner(user, updates.ownerId);
 
-  if (updates.organizationId) {
-    const org = await query<{ id: number }>(
-      "SELECT id FROM organizations WHERE id = $1 AND user_id = $2",
-      [updates.organizationId, existing.user_id],
-    );
-    if (org.length === 0) {
-      return c.json({ message: "Invalid organization ID" }, 400);
+  const normalized: Record<string, unknown> = Object.fromEntries(
+    Object.entries(updates).map(([key, value]) => [key, value === "" && !/Name$/.test(key) ? null : value]),
+  );
+  if (updates.tags) normalized.tags = processTags(updates.tags);
+
+  await withTransaction(async (tx) => {
+    const { sql, values } = buildUpdateQuery("contacts", normalized, FIELD_MAP, existing.id);
+    const [updated] = await tx<ContactRow>(sql, values);
+    if (updated.organization_id !== existing.organization_id || updated.position !== existing.position) {
+      await recordJob(tx, updated, existing.organization_id);
     }
-  }
-
-  const normalizedUpdates: Record<string, unknown> = { ...updates };
-  if ("tags" in updates) {
-    normalizedUpdates.tags = processTags(updates.tags);
-  }
-  if ("birthday" in updates) {
-    normalizedUpdates.birthday = updates.birthday || null;
-  }
-  if (Object.keys(normalizedUpdates).length === 0) {
-    return c.json({ message: "No valid fields to update" }, 400);
-  }
-
-  const { sql, values } = buildUpdateQuery("contacts", normalizedUpdates, FIELD_MAP, Number(id));
-  const [updated] = await query<ContactRow>(sql, values);
-
-  return c.json(toDto(updated));
+    if (updated.email !== existing.email || updated.phone !== existing.phone) {
+      await applyObjections(tx, user, [updated.id]);
+    }
+    const diff = personal ? null : changes(existing, updated);
+    if (diff) await audit(user, { action: "update", type: "contact", id: updated.id, ...diff }, tx);
+  });
+  return c.json(await readContact(user, existing.id).catch(() => ({ id: existing.id })));
 });
 
 contacts.delete("/:id", async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
-
-  const rows = await query<{ id: number }>(
-    "DELETE FROM contacts WHERE id = $1 AND user_id = $2 RETURNING id",
-    [id, user.id],
-  );
-
-  if (rows.length === 0) {
-    return c.json({ message: "Contact not found or you don't have permission to delete it" }, 404);
-  }
+  const contact = await getContact(user, idParam(c));
+  assertCanEdit(contact);
+  const files = await withTransaction(async (tx) => {
+    const stored = await tx<{ stored_name: string }>("SELECT stored_name FROM attachments WHERE contact_id = $1", [
+      contact.id,
+    ]);
+    if (contact.category === "personal") {
+      // Nobody else could ever see these, so they'd be lost rather than kept.
+      await tx("DELETE FROM activities WHERE contact_id = $1 AND is_private", [contact.id]);
+    }
+    await tx("DELETE FROM contacts WHERE id = $1", [contact.id]);
+    if (contact.category === "professional") {
+      const { first_name, last_name, email, phone, organization_id } = contact;
+      await audit(user, {
+        action: "delete",
+        type: "contact",
+        id: contact.id,
+        old: { first_name, last_name, email, phone, organization_id },
+      }, tx);
+    }
+    return stored;
+  });
+  await deleteStoredFiles(files.map((f) => f.stored_name));
+  const photo = contact.photo_url?.split("/").pop();
+  if (photo) await deleteStoredFiles([photo], photosDir);
   return c.json({ message: "Contact deleted successfully" });
 });
 
 contacts.patch("/:id/log-contact", async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
-
-  const existing = await getEditableContact(id, user.id);
-  if (!existing) {
-    return c.json({ message: "Contact not found" }, 404);
-  }
-  if (!canEditContact(existing, user.id)) {
-    return c.json({ message: "You don't have permission to edit this contact" }, 403);
-  }
-
-  const [updated] = await query<ContactRow>(
-    `UPDATE contacts SET last_contacted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-     WHERE id = $1 RETURNING *`,
-    [id],
-  );
-
-  return c.json(toDto(updated));
+  const contact = await getContact(user, idParam(c));
+  assertCanEdit(contact);
+  await query("UPDATE contacts SET last_contacted_at = NOW(), updated_at = NOW() WHERE id = $1", [contact.id]);
+  return c.json(await readContact(user, contact.id));
 });
+
+// ---------------------------------------------------------- data protection
+const permissionSchema = z.object({
+  channel: z.enum(["email", "phone"]),
+  status: z.enum(["consented", "objected"]),
+  source: z.string().trim().max(255).optional(),
+  wording: z.string().trim().max(2000).optional(),
+  decidedOn: z.string().date().optional(),
+  expiresOn: z.string().date().nullable().optional(),
+});
+
+/** Records an agreement or an objection. Anyone who hears an objection can record it. */
+contacts.post("/:id/permissions", jsonValidator(permissionSchema), async (c) => {
+  const user = c.get("user");
+  const contact = await getContact(user, idParam(c));
+  const body = c.req.valid("json");
+  const objected = body.status === "objected";
+  if (!objected) assertCanEdit(contact);
+  const today = new Date().toISOString().slice(0, 10);
+  const decidedOn = body.decidedOn ?? today;
+  if (decidedOn > today) throw badRequest("date_in_future", "This date is in the future");
+  let expiresOn = objected ? null : body.expiresOn ?? null;
+  if (!objected && body.channel === "phone" && contact.audience === "consumer") {
+    // The law caps a consumer's agreement to be called at one year.
+    const limit = new Date(`${decidedOn}T00:00:00Z`);
+    limit.setUTCFullYear(limit.getUTCFullYear() + 1);
+    const latest = limit.toISOString().slice(0, 10);
+    if (!expiresOn || expiresOn > latest) expiresOn = latest;
+  }
+  await withTransaction(async (tx) => {
+    await tx(
+      `INSERT INTO contact_permissions (contact_id, channel, status, source, wording, decided_on, expires_on, user_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [contact.id, body.channel, body.status, body.source || null, body.wording || null, decidedOn, expiresOn, user.id],
+    );
+    await rememberObjection(tx, user, contact, body.channel, objected);
+    if (objected) {
+      await audit(user, { action: "objection", type: "contact", id: contact.id, new: { channel: body.channel } }, tx);
+    }
+  });
+  return c.json(await readContact(user, contact.id), 201);
+});
+
+/** Everything held on one person, for a request to access their data. */
+contacts.get("/:id/personal-data", requireAdmin, async (c) => {
+  const user = c.get("user");
+  const contact = await getContact(user, idParam(c));
+  const rows = (sql: string) => query(sql, [contact.id]);
+  const { can_edit: _can, search: _search, phone_key: _key, ...person } = contact as typeof contact & {
+    search: string;
+    phone_key: string;
+  };
+  const [company, jobs, permissions, activities, comments, deals, files] = await Promise.all([
+    rows("SELECT o.name FROM organizations o JOIN contacts c ON c.organization_id = o.id WHERE c.id = $1"),
+    rows(`SELECT o.name AS company, e."position", e.started_on, e.ended_on FROM contact_employments e
+      JOIN organizations o ON o.id = e.organization_id WHERE e.contact_id = $1`),
+    rows("SELECT channel, status, source, wording, decided_on, expires_on FROM contact_permissions WHERE contact_id = $1"),
+    rows(`SELECT type, subject, description, direction, due_date, completed_at, created_at FROM activities
+      WHERE contact_id = $1 AND NOT is_private ORDER BY created_at`),
+    rows(`SELECT n.content, n.created_at FROM activity_notes n JOIN activities a ON a.id = n.activity_id
+      WHERE a.contact_id = $1 AND NOT a.is_private`),
+    rows("SELECT title, value, currency, created_at, closed_at FROM deals WHERE contact_id = $1"),
+    rows("SELECT filename, size, created_at FROM attachments WHERE contact_id = $1"),
+  ]);
+  await audit(user, { action: "export_person", type: "contact", id: contact.id });
+  const body = JSON.stringify({ person, company, jobs, permissions, activities, comments, deals, files }, null, 2);
+  return c.body(body, 200, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Disposition": `attachment; filename="contact-${contact.id}.json"`,
+  });
+});
+
+contacts.post(
+  "/:id/erase",
+  requireAdmin,
+  jsonValidator(z.object({ mode: z.enum(["delete", "anonymise"]) })),
+  async (c) => {
+    const user = c.get("user");
+    const contact = await getContact(user, idParam(c));
+    const cleanUp = await withTransaction((tx) => erasePerson(tx, user, contact, c.req.valid("json").mode));
+    await cleanUp();
+    return c.json({ message: "Erased" });
+  },
+);
+
+// ------------------------------------------------------------------- photo
+async function setPhoto(user: SessionUser, contact: ContactRow, url: string | null) {
+  await query("UPDATE contacts SET photo_url = $1, updated_at = NOW() WHERE id = $2", [url, contact.id]);
+  const previous = contact.photo_url?.split("/").pop();
+  if (previous) await deleteStoredFiles([previous], photosDir);
+  return readContact(user, contact.id);
+}
 
 contacts.post("/:id/photo", async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
-
-  const existing = await getEditableContact(id, user.id);
-  if (!existing) {
-    return c.json({ message: "Contact not found" }, 404);
-  }
-  if (!canEditContact(existing, user.id)) {
-    return c.json({ message: "You don't have permission to edit this contact" }, 403);
-  }
-
-  const body = await c.req.parseBody();
-  const file = body.photo;
-  if (!(file instanceof File)) {
-    return c.json({ message: "A photo file is required" }, 400);
-  }
-  const ext = PHOTO_TYPES[file.type];
-  if (!ext) {
-    return c.json({ message: "Unsupported image type. Use JPEG, PNG, WebP, or GIF." }, 400);
-  }
-  if (file.size > MAX_PHOTO_SIZE) {
-    return c.json({ message: "Image must be 5MB or smaller" }, 400);
-  }
-
-  await Deno.mkdir(UPLOADS_DIR, { recursive: true });
-  const filename = `${id}-${crypto.randomUUID()}.${ext}`;
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  await Deno.writeFile(`${UPLOADS_DIR}/${filename}`, bytes);
-
-  if (existing.photo_url) {
-    const previousFilename = existing.photo_url.split("/").pop();
-    if (previousFilename) {
-      await Deno.remove(`${UPLOADS_DIR}/${previousFilename}`).catch(() => {});
-    }
-  }
-
-  const [updated] = await query<ContactRow>(
-    `UPDATE contacts SET photo_url = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *`,
-    [`/api/uploads/contacts/${filename}`, id],
-  );
-
-  return c.json(toDto(updated));
+  const contact = await getContact(user, idParam(c));
+  assertCanEdit(contact);
+  const file = (await c.req.parseBody()).photo;
+  if (!(file instanceof File)) throw badRequest("file_required", "A photo file is required");
+  const extension = PHOTO_TYPES[file.type];
+  if (!extension) throw badRequest("wrong_image_type", "Unsupported image type. Use JPEG, PNG, WebP, or GIF.");
+  if (file.size > MAX_PHOTO_SIZE) throw badRequest("image_too_large", "Image must be 5MB or smaller");
+  const filename = `${contact.id}-${crypto.randomUUID()}.${extension}`;
+  await storeFile(photosDir, filename, file);
+  return c.json(await setPhoto(user, contact, `/api/uploads/contacts/${filename}`));
 });
 
 contacts.delete("/:id/photo", async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
-
-  const existing = await getEditableContact(id, user.id);
-  if (!existing) {
-    return c.json({ message: "Contact not found" }, 404);
-  }
-  if (!canEditContact(existing, user.id)) {
-    return c.json({ message: "You don't have permission to edit this contact" }, 403);
-  }
-
-  if (existing.photo_url) {
-    const previousFilename = existing.photo_url.split("/").pop();
-    if (previousFilename) {
-      await Deno.remove(`${UPLOADS_DIR}/${previousFilename}`).catch(() => {});
-    }
-  }
-
-  const [updated] = await query<ContactRow>(
-    `UPDATE contacts SET photo_url = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *`,
-    [id],
-  );
-
-  return c.json(toDto(updated));
+  const contact = await getContact(user, idParam(c));
+  assertCanEdit(contact);
+  return c.json(await setPhoto(user, contact, null));
 });
 
 export default contacts;

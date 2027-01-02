@@ -1,15 +1,35 @@
+export type Role = "admin" | "manager" | "member" | "reader";
+export type Language = "fr" | "en";
+
 export interface UserRow {
   id: number;
   email: string;
   password: string;
   first_name: string;
   last_name: string;
-  role: "user" | "admin";
+  language: Language | null;
+  deactivated_at: Date | null;
+  session_version: number;
+  totp_secret: string | null;
+  totp_enabled: boolean;
+  totp_last_step: bigint;
+  recovery_codes: string[];
+  morning_email: boolean;
   created_at: Date;
   updated_at: Date;
 }
 
-export type PublicUser = Omit<UserRow, "password">;
+export interface WorkspaceRow {
+  id: number;
+  name: string;
+  language: Language;
+  currency: string;
+  timezone: string;
+  personal_mode: boolean;
+  company_lookup: boolean;
+  version_check: boolean;
+  contact_again_days: number;
+}
 
 export interface OrganizationRow {
   id: number;
@@ -20,7 +40,24 @@ export interface OrganizationRow {
   email: string | null;
   address: string | null;
   notes: string | null;
-  user_id: number;
+  owner_id: number;
+  workspace_id: number;
+  is_private: boolean;
+  legal_name: string | null;
+  siren: string | null;
+  siret: string | null;
+  vat_number: string | null;
+  activity_code: string | null;
+  type: "prospect" | "customer" | "former_customer" | "supplier" | "partner";
+  postal_code: string | null;
+  city: string | null;
+  country: string | null;
+  delivery_address: string | null;
+  delivery_postal_code: string | null;
+  delivery_city: string | null;
+  delivery_country: string | null;
+  customer_since: Date | null;
+  customer_until: Date | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -43,7 +80,12 @@ export interface ContactRow {
   last_contacted_at: Date | null;
   check_in_frequency_days: number | null;
   photo_url: string | null;
-  user_id: number;
+  owner_id: number;
+  workspace_id: number;
+  data_source: string | null;
+  audience: "professional" | "consumer";
+  anonymised_at: Date | null;
+  import_batch_id: number | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -80,7 +122,10 @@ export interface DealStageRow {
   id: number;
   name: string;
   order_index: number;
-  user_id: number;
+  workspace_id: number;
+  kind: "open" | "won" | "lost";
+  default_probability: number;
+  archived_at: Date | null;
   created_at: Date;
 }
 
@@ -89,13 +134,17 @@ export interface DealRow {
   title: string;
   value: string;
   currency: string;
-  stage_id: number | null;
+  stage_id: number;
   contact_id: number | null;
   organization_id: number | null;
   expected_close_date: Date | null;
-  probability: number;
+  probability: number | null;
   notes: string | null;
-  user_id: number;
+  owner_id: number;
+  workspace_id: number;
+  is_private: boolean;
+  closed_at: Date | null;
+  lost_reason_id: number | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -110,17 +159,13 @@ export interface ActivityRow {
   contact_id: number | null;
   organization_id: number | null;
   deal_id: number | null;
-  user_id: number;
-  created_at: Date;
-  updated_at: Date;
-}
-
-export interface ContactNoteRow {
-  id: number;
-  title: string | null;
-  content: string;
-  contact_id: number;
-  user_id: number;
+  owner_id: number;
+  assignee_id: number | null;
+  workspace_id: number;
+  is_private: boolean;
+  direction: "in" | "out" | null;
+  end_at: Date | null;
+  completed_at: Date | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -133,16 +178,6 @@ export interface ActivityNoteRow {
   user_id: number;
   created_at: Date;
   updated_at: Date;
-}
-
-export interface ShareRow {
-  id: number;
-  item_type: "contact" | "organization" | "deal" | "activity";
-  item_id: number;
-  shared_by_user_id: number;
-  shared_with_user_id: number;
-  permissions: "read" | "write";
-  created_at: Date;
 }
 
 export interface SystemSettingRow {

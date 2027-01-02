@@ -3,7 +3,10 @@ import { env } from "../config/env.ts";
 
 export interface JwtPayload {
   userId: number;
-  email: string;
+  /** Raised to end every session of a user at once. */
+  sessionVersion: number;
+  /** "two_factor" only proves the password was right; it opens nothing by itself. */
+  purpose: "session" | "two_factor";
   exp: number;
 }
 
@@ -19,8 +22,11 @@ export function expiresInToSeconds(expiresIn: string): number {
 
 const ALGORITHM = "HS256";
 
-export function signToken(payload: { userId: number; email: string }): Promise<string> {
-  const exp = Math.floor(Date.now() / 1000) + expiresInToSeconds(env.jwtExpiresIn);
+export function signToken(
+  payload: Omit<JwtPayload, "exp">,
+  seconds = expiresInToSeconds(env.jwtExpiresIn),
+): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) + seconds;
   return sign({ ...payload, exp }, env.jwtSecret, ALGORITHM);
 }
 

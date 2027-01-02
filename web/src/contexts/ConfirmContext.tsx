@@ -1,4 +1,5 @@
 import { createContext, useCallback, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -14,7 +15,6 @@ export interface ConfirmOptions {
   title: string;
   description?: string;
   confirmLabel?: string;
-  cancelLabel?: string;
 }
 
 export type ConfirmFn = (titleOrOptions: string | ConfirmOptions) => Promise<boolean>;
@@ -25,11 +25,10 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [options, setOptions] = useState<ConfirmOptions | null>(null);
   const resolveRef = useRef<((value: boolean) => void) | null>(null);
 
+  const { t } = useTranslation();
+
   const confirm = useCallback<ConfirmFn>((titleOrOptions) => {
-    const resolved: ConfirmOptions = typeof titleOrOptions === "string"
-      ? { title: titleOrOptions, description: "This action cannot be undone." }
-      : titleOrOptions;
-    setOptions(resolved);
+    setOptions(typeof titleOrOptions === "string" ? { title: titleOrOptions } : titleOrOptions);
     return new Promise<boolean>((resolve) => {
       resolveRef.current = resolve;
     });
@@ -48,14 +47,12 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{options?.title}</AlertDialogTitle>
-            {options?.description && (
-              <AlertDialogDescription>{options.description}</AlertDialogDescription>
-            )}
+            <AlertDialogDescription>{options?.description ?? t("common.cannotUndo")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{options?.cancelLabel ?? "Cancel"}</AlertDialogCancel>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={() => settle(true)}>
-              {options?.confirmLabel ?? "Delete"}
+              {options?.confirmLabel ?? t("common.delete")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

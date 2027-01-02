@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, Search, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -53,14 +54,14 @@ export function FilterPills<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div className="-mx-1 max-w-full overflow-x-auto p-1">
+    <div className="-mx-1 max-w-full p-1">
       <ToggleGroup
         aria-label={label}
         value={[value || NO_FILTER]}
         onValueChange={(values: string[]) =>
           values.length > 0 && onChange((values[0] === NO_FILTER ? "" : values[0]) as T)
         }
-        className="gap-1.5"
+        className="w-auto flex-wrap gap-1.5"
       >
         {options.map((option) => (
           <ToggleGroupItem
@@ -92,9 +93,10 @@ export function ViewToggle<T extends string>({
   value: T;
   onChange: (value: T) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <ToggleGroup
-      aria-label="View"
+      aria-label={t("common.view")}
       value={[value]}
       onValueChange={(values: string[]) => values.length > 0 && onChange(values[0] as T)}
       className="bg-tile gap-0.5 rounded-full p-1"
@@ -145,19 +147,20 @@ export function Pager({
   totalPages: number;
   onChange: (page: number) => void;
 }) {
+  const { t } = useTranslation();
   if (totalPages <= 1) return null;
   return (
-    <nav aria-label="Pages" className="flex items-center justify-center gap-3">
-      <Button variant="outline" size="icon" aria-label="Previous page" disabled={page <= 1} onClick={() => onChange(page - 1)}>
+    <nav aria-label={t("common.pages")} className="flex items-center justify-center gap-3">
+      <Button variant="outline" size="icon" aria-label={t("common.previousPage")} disabled={page <= 1} onClick={() => onChange(page - 1)}>
         <ChevronLeft />
       </Button>
       <span className="text-muted-foreground text-sm tabular-nums">
-        Page {page} of {totalPages}
+        {t("common.pageOf", { page, total: totalPages })}
       </span>
       <Button
         variant="outline"
         size="icon"
-        aria-label="Next page"
+        aria-label={t("common.nextPage")}
         disabled={page >= totalPages}
         onClick={() => onChange(page + 1)}
       >

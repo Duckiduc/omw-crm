@@ -2,20 +2,7 @@ import { assertEquals } from "@std/assert";
 import app from "../src/app.ts";
 import { pool } from "../src/db/client.ts";
 import { resetDb } from "./_helpers/testDb.ts";
-
-function extractCookie(response: Response): string {
-  return (response.headers.get("set-cookie") ?? "").split(";")[0];
-}
-
-async function registerUser(email: string) {
-  const res = await app.request("/api/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password: "password123", firstName: "T", lastName: "U" }),
-  });
-  const body = await res.json();
-  return { cookie: extractCookie(res), userId: body.user.id as number };
-}
+import { createUser } from "./_helpers/users.ts";
 
 async function createContact(cookie: string) {
   const res = await app.request("/api/contacts", {
@@ -24,22 +11,6 @@ async function createContact(cookie: string) {
     body: JSON.stringify({ firstName: "Jane", lastName: "Doe", category: "personal" }),
   });
   return await res.json();
-}
-
-async function shareItem(
-  itemType: string,
-  itemId: number,
-  sharedByUserId: number,
-  sharedWithUserId: number,
-  permissions: "read" | "write",
-) {
-  const conn = await pool.connect();
-  await conn.queryArray(
-    `INSERT INTO shares (item_type, item_id, shared_by_user_id, shared_with_user_id, permissions)
-     VALUES ($1, $2, $3, $4, $5)`,
-    [itemType, itemId, sharedByUserId, sharedWithUserId, permissions],
-  );
-  conn.release();
 }
 
 Deno.test("contact important dates", async (t) => {
@@ -51,7 +22,7 @@ Deno.test("contact important dates", async (t) => {
 
   await t.step("owner can create, list (sorted by date), update, and delete", async () => {
     await resetDb();
-    const owner = await registerUser("owner@example.com");
+    const owner = await createUser("owner@example.com");
     const contact = await createContact(owner.cookie);
 
     const laterRes = await app.request("/api/contact-important-dates", {
@@ -107,8 +78,8 @@ Deno.test("contact important dates", async (t) => {
 
   await t.step("unrelated user gets 404 on list/create", async () => {
     await resetDb();
-    const owner = await registerUser("owner@example.com");
-    const other = await registerUser("other@example.com");
+    const owner = await createUser("owner@example.com");
+    const other = await createUser("other@example.com");
     const contact = await createContact(owner.cookie);
 
     const listRes = await app.request(`/api/contact-important-dates/contact/${contact.id}`, {
@@ -124,54 +95,9 @@ Deno.test("contact important dates", async (t) => {
     assertEquals(createRes.status, 404);
   });
 
-  await t.step("read-share can view but not create; write-share can create/update/delete", async () => {
-    await resetDb();
-    const owner = await registerUser("owner@example.com");
-    const shared = await registerUser("shared@example.com");
-    const contact = await createContact(owner.cookie);
-    await shareItem("contact", contact.id, owner.userId, shared.userId, "read");
-
-    const listRes = await app.request(`/api/contact-important-dates/contact/${contact.id}`, {
-      headers: { Cookie: shared.cookie },
-    });
-    assertEquals(listRes.status, 200);
-
-    const createAttemptRes = await app.request("/api/contact-important-dates", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: shared.cookie },
-      body: JSON.stringify({ contactId: contact.id, label: "Birthday", date: "2024-03-01" }),
-    });
-    assertEquals(createAttemptRes.status, 403);
-
-    const conn = await pool.connect();
-    await conn.queryArray("UPDATE shares SET permissions = 'write' WHERE item_id = $1", [contact.id]);
-    conn.release();
-
-    const createRes = await app.request("/api/contact-important-dates", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: shared.cookie },
-      body: JSON.stringify({ contactId: contact.id, label: "Birthday", date: "2024-03-01" }),
-    });
-    assertEquals(createRes.status, 201);
-    const created = await createRes.json();
-
-    const updateRes = await app.request(`/api/contact-important-dates/${created.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", Cookie: shared.cookie },
-      body: JSON.stringify({ label: "Updated by shared user" }),
-    });
-    assertEquals(updateRes.status, 200);
-
-    const deleteRes = await app.request(`/api/contact-important-dates/${created.id}`, {
-      method: "DELETE",
-      headers: { Cookie: shared.cookie },
-    });
-    assertEquals(deleteRes.status, 200);
-  });
-
   await t.step("upcoming: recurring dates roll to next year; non-recurring past dates excluded", async () => {
     await resetDb();
-    const owner = await registerUser("owner@example.com");
+    const owner = await createUser("owner@example.com");
     const contact = await createContact(owner.cookie);
 
     const today = new Date();

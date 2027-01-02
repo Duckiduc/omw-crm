@@ -8,8 +8,10 @@ export const pool = new Pool(
     database: env.dbName,
     user: env.dbUser,
     password: env.dbPassword,
+    // The driver gives these as text otherwise. Amounts read as NUMERIC stay text, which is exact.
+    controls: { decoders: { float8: Number } },
   },
-  10,
+  env.dbPoolSize,
   true,
 );
 
@@ -47,7 +49,8 @@ export async function withTransaction<T>(
     await transaction.commit();
     return result;
   } catch (error) {
-    await transaction.rollback();
+    // After a failed statement the driver has already rolled back, and says so by throwing.
+    await transaction.rollback().catch(() => {});
     throw error;
   } finally {
     connection.release();

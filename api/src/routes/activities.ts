@@ -1,317 +1,209 @@
 import { Hono } from "hono";
-import { query, withTransaction } from "../db/client.ts";
+import { query, type TxQuery, withTransaction } from "../db/client.ts";
 import { authenticateToken } from "../middleware/auth.ts";
-import { jsonValidator, queryValidator } from "../utils/validate.ts";
-import { buildUpdateQuery } from "../utils/buildUpdateQuery.ts";
 import {
+  completeActivitySchema,
   createActivitySchema,
   listActivitiesQuerySchema,
   updateActivitySchema,
 } from "../schemas/activities.schema.ts";
-import type { AppVariables } from "../types/hono.ts";
 import type { ActivityRow } from "../types/db.ts";
+import type { AppVariables, SessionUser } from "../types/hono.ts";
+import {
+  activityEditable,
+  assertCanEdit,
+  checkColleague,
+  checkLinks,
+  getActivity,
+  inScope,
+  visibleActivities,
+} from "../utils/access.ts";
+import { audit } from "../utils/audit.ts";
+import { buildUpdateQuery } from "../utils/buildUpdateQuery.ts";
+import { badRequest, idParam, notFound } from "../utils/errors.ts";
+import { paginate, Params } from "../utils/list.ts";
+import { jsonValidator, queryValidator } from "../utils/validate.ts";
 
 const activities = new Hono<{ Variables: AppVariables }>();
 activities.use(authenticateToken);
 
-interface ActivityWithJoins extends ActivityRow {
-  contact_name?: string | null;
-  organization_name?: string | null;
-  deal_title?: string | null;
-  is_shared_with_me?: boolean;
-  permissions?: string | null;
-}
-
 const FIELD_MAP: Record<string, string> = {
   dueDate: "due_date",
+  endAt: "end_at",
   contactId: "contact_id",
   organizationId: "organization_id",
   dealId: "deal_id",
+  assigneeId: "assignee_id",
+  isPrivate: "is_private",
 };
 
-const ORDER_BY_DUE_DATE = `
-  ORDER BY
-    CASE WHEN a.due_date IS NULL THEN 2 ELSE 1 END,
-    ABS(EXTRACT(EPOCH FROM (a.due_date - CURRENT_DATE))) ASC,
-    a.created_at DESC
-`;
+export const ACTIVITY_FROM = `activities a LEFT JOIN contacts c ON c.id = a.contact_id
+  LEFT JOIN organizations o ON o.id = a.organization_id LEFT JOIN deals d ON d.id = a.deal_id
+  LEFT JOIN users u ON u.id = a.assignee_id JOIN users au ON au.id = a.owner_id`;
+export const activityColumns = (user: SessionUser) => `a.id, a.type, a.subject, a.description, a.due_date, a.end_at,
+  a.completed, a.completed_at, a.direction, a.is_private, a.contact_id, a.organization_id, a.deal_id, a.owner_id,
+  a.assignee_id, a.created_at, a.updated_at, trim(c.first_name || ' ' || c.last_name) AS contact_name,
+  c.photo_url AS contact_photo_url, o.name AS organization_name, d.title AS deal_title,
+  u.first_name || ' ' || u.last_name AS assignee_name, au.first_name || ' ' || au.last_name AS owner_name,
+  ${activityEditable(user)} AS can_edit`;
 
 activities.get("/", queryValidator(listActivitiesQuerySchema), async (c) => {
   const user = c.get("user");
-  const { page = 1, limit = 20, search, type, completed, contactId, organizationId, dealId } =
-    c.req.valid("query");
-  const offset = (page - 1) * limit;
-
-  let countSql = `
-    SELECT COUNT(*) AS count
-    FROM activities a
-    LEFT JOIN shares s ON s.item_type = 'activity' AND s.item_id = a.id AND s.shared_with_user_id = $1
-    WHERE (a.user_id = $1 OR s.id IS NOT NULL)
-  `;
-  let dataSql = `
-    SELECT a.*,
-      c.first_name || ' ' || c.last_name AS contact_name,
-      org.name AS organization_name,
-      d.title AS deal_title
-    FROM activities a
-    LEFT JOIN contacts c ON a.contact_id = c.id
-    LEFT JOIN organizations org ON a.organization_id = org.id
-    LEFT JOIN deals d ON a.deal_id = d.id
-    LEFT JOIN shares s ON s.item_type = 'activity' AND s.item_id = a.id AND s.shared_with_user_id = $1
-    WHERE (a.user_id = $1 OR s.id IS NOT NULL)
-  `;
-  const params: unknown[] = [user.id];
-
+  const { search, type, completed, scope, contactId, organizationId, dealId, ...page } = c.req.valid("query");
+  const params = new Params();
+  const where = [visibleActivities(user), inScope(user, scope, "COALESCE(a.assignee_id, a.owner_id)")];
   if (search) {
-    const condition = ` AND (a.subject ILIKE $${params.length + 1} OR a.description ILIKE $${
-      params.length + 1
-    } OR a.type ILIKE $${params.length + 1})`;
-    countSql += condition;
-    dataSql += condition;
-    params.push(`%${search}%`);
+    where.push(
+      `search_text(a.subject, a.description) LIKE '%' || search_text(${params.add(search.replace(/[\\%_]/g, "\\$&"))}) || '%'`,
+    );
   }
-  if (type) {
-    const condition = ` AND a.type = $${params.length + 1}`;
-    countSql += condition;
-    dataSql += condition;
-    params.push(type);
-  }
-  if (completed !== undefined) {
-    const condition = ` AND a.completed = $${params.length + 1}`;
-    countSql += condition;
-    dataSql += condition;
-    params.push(completed);
-  }
-  if (contactId !== undefined) {
-    const condition = ` AND a.contact_id = $${params.length + 1}`;
-    countSql += condition;
-    dataSql += condition;
-    params.push(contactId);
-  }
-  if (organizationId !== undefined) {
-    const condition = ` AND a.organization_id = $${params.length + 1}`;
-    countSql += condition;
-    dataSql += condition;
-    params.push(organizationId);
-  }
-  if (dealId !== undefined) {
-    const condition = ` AND a.deal_id = $${params.length + 1}`;
-    countSql += condition;
-    dataSql += condition;
-    params.push(dealId);
-  }
+  if (type) where.push(`a.type = ${params.add(type)}`);
+  if (completed !== undefined) where.push(completed ? "a.completed" : "NOT a.completed");
+  if (contactId) where.push(`a.contact_id = ${params.add(contactId)}`);
+  if (organizationId) where.push(`a.organization_id = ${params.add(organizationId)}`);
+  if (dealId) where.push(`a.deal_id = ${params.add(dealId)}`);
+  const { rows, pagination } = await paginate({
+    select: activityColumns(user),
+    from: ACTIVITY_FROM,
+    countFrom: "activities a",
+    where,
+    orderBy: completed
+      ? "a.completed_at DESC, a.id DESC"
+      : "a.completed, a.due_date NULLS LAST, a.completed_at DESC, a.id DESC",
+    params,
+  }, page);
+  return c.json({ activities: rows, pagination });
+});
 
-  const countParams = [...params];
-  dataSql += `${ORDER_BY_DUE_DATE} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
-  params.push(limit, offset);
+async function readActivity(user: SessionUser, id: number) {
+  const [row] = await query(
+    `SELECT ${activityColumns(user)} FROM ${ACTIVITY_FROM} WHERE a.id = $1 AND ${visibleActivities(user)}`,
+    [id],
+  );
+  if (!row) throw notFound("Activity");
+  return row;
+}
 
-  const [countRows, dataRows] = await Promise.all([
-    query<{ count: string }>(countSql, countParams),
-    query<ActivityWithJoins>(dataSql, params),
+activities.get("/:id", async (c) => c.json(await readActivity(c.get("user"), idParam(c))));
+
+async function notifyAssignee(tx: TxQuery, user: SessionUser, activityId: number, assigneeId: number | null) {
+  if (!assigneeId || assigneeId === user.id) return;
+  await tx("INSERT INTO notifications (user_id, kind, activity_id, data) VALUES ($1, 'assigned', $2, $3::jsonb)", [
+    assigneeId,
+    activityId,
+    JSON.stringify({ by: `${user.first_name} ${user.last_name}` }),
   ]);
+}
 
-  const total = parseInt(countRows[0].count, 10);
-  const totalPages = Math.ceil(total / limit);
-
-  return c.json({
-    activities: dataRows,
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages,
-      hasNext: page < totalPages,
-      hasPrev: page > 1,
-    },
-  });
-});
-
-activities.get("/upcoming", async (c) => {
-  const user = c.get("user");
-  const rows = await query<ActivityWithJoins>(
-    `SELECT a.*,
-      c.first_name || ' ' || c.last_name AS contact_name,
-      org.name AS organization_name,
-      d.title AS deal_title
-    FROM activities a
-    LEFT JOIN contacts c ON a.contact_id = c.id
-    LEFT JOIN organizations org ON a.organization_id = org.id
-    LEFT JOIN deals d ON a.deal_id = d.id
-    WHERE a.user_id = $1 AND a.completed = false
-      AND (a.due_date IS NULL OR a.due_date >= CURRENT_DATE)
-    ${ORDER_BY_DUE_DATE}
-    LIMIT 10`,
-    [user.id],
+/** "Last contacted" only counts exchanges, not notes or tasks. */
+async function touchContact(tx: TxQuery, activity: Pick<ActivityRow, "type" | "contact_id" | "completed_at">) {
+  if (!activity.contact_id || !["call", "email", "meeting"].includes(activity.type)) return;
+  await tx(
+    "UPDATE contacts SET last_contacted_at = GREATEST(last_contacted_at, $2) WHERE id = $1",
+    [activity.contact_id, activity.completed_at],
   );
-  return c.json(rows);
-});
-
-activities.get("/:id", async (c) => {
-  const user = c.get("user");
-  const id = c.req.param("id");
-
-  const rows = await query<ActivityWithJoins>(
-    `SELECT a.*,
-      c.first_name || ' ' || c.last_name AS contact_name,
-      org.name AS organization_name,
-      d.title AS deal_title,
-      CASE WHEN a.user_id = $1 THEN false ELSE true END AS is_shared_with_me,
-      s.permissions
-    FROM activities a
-    LEFT JOIN contacts c ON a.contact_id = c.id
-    LEFT JOIN organizations org ON a.organization_id = org.id
-    LEFT JOIN deals d ON a.deal_id = d.id
-    LEFT JOIN shares s ON s.item_type = 'activity' AND s.item_id = a.id AND s.shared_with_user_id = $1
-    WHERE a.id = $2 AND (a.user_id = $1 OR s.id IS NOT NULL)`,
-    [user.id, id],
-  );
-
-  if (rows.length === 0) {
-    return c.json({ message: "Activity not found" }, 404);
-  }
-  return c.json(rows[0]);
-});
-
-async function validateForeignKeys(
-  body: { contactId?: number | null; organizationId?: number | null; dealId?: number | null },
-  ownerId: number,
-): Promise<string | null> {
-  if (body.contactId != null) {
-    const rows = await query<{ id: number }>(
-      `SELECT c.id FROM contacts c
-       LEFT JOIN shares s ON s.item_type = 'contact' AND s.item_id = c.id AND s.shared_with_user_id = $2
-       WHERE c.id = $1 AND (c.user_id = $2 OR s.id IS NOT NULL)`,
-      [body.contactId, ownerId],
-    );
-    if (rows.length === 0) return "Invalid contact ID";
-  }
-  if (body.organizationId != null) {
-    const rows = await query<{ id: number }>(
-      "SELECT id FROM organizations WHERE id = $1 AND user_id = $2",
-      [body.organizationId, ownerId],
-    );
-    if (rows.length === 0) return "Invalid organization ID";
-  }
-  if (body.dealId != null) {
-    const rows = await query<{ id: number }>(
-      `SELECT d.id FROM deals d
-       LEFT JOIN shares s ON s.item_type = 'deal' AND s.item_id = d.id AND s.shared_with_user_id = $2
-       WHERE d.id = $1 AND (d.user_id = $2 OR s.id IS NOT NULL)`,
-      [body.dealId, ownerId],
-    );
-    if (rows.length === 0) return "Invalid deal ID";
-  }
-  return null;
 }
 
 activities.post("/", jsonValidator(createActivitySchema), async (c) => {
   const user = c.get("user");
   const body = c.req.valid("json");
-
-  const validationError = await validateForeignKeys(body, user.id);
-  if (validationError) {
-    return c.json({ message: validationError }, 400);
+  const { contact, organization, deal } = await checkLinks(user, body);
+  const assigneeId = body.assigneeId ?? user.id;
+  const personal = contact?.category === "personal";
+  if (assigneeId !== user.id) {
+    if (personal) throw badRequest("personal_contact", "Something about a personal contact stays with you");
+    await checkColleague(user, assigneeId);
   }
+  // A note is a record of something, never something left to do.
+  const completed = body.completed ?? body.type === "note";
 
-  const [created] = await query<ActivityRow>(
-    `INSERT INTO activities (type, subject, description, due_date, contact_id, organization_id, deal_id, user_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-     RETURNING *`,
-    [
-      body.type,
-      body.subject,
-      body.description || null,
-      body.dueDate || null,
-      body.contactId ?? null,
-      body.organizationId ?? null,
-      body.dealId ?? null,
-      user.id,
-    ],
-  );
-
-  return c.json(created, 201);
+  const id = await withTransaction(async (tx) => {
+    const [created] = await tx<ActivityRow>(
+      `INSERT INTO activities (type, subject, description, due_date, end_at, direction, completed, completed_at,
+         contact_id, organization_id, deal_id, is_private, owner_id, assignee_id, workspace_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $7 THEN COALESCE($8::timestamptz, NOW()) END,
+         $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
+      [
+        body.type,
+        body.subject,
+        body.description || null,
+        body.dueDate || null,
+        body.endAt || null,
+        body.direction ?? null,
+        completed,
+        body.completedAt || null,
+        contact?.id ?? deal?.contact_id ?? null,
+        // The company of the moment, so history stays put when the contact moves on.
+        organization?.id ?? deal?.organization_id ?? contact?.organization_id ?? null,
+        deal?.id ?? null,
+        personal || (body.isPrivate ?? false),
+        user.id,
+        assigneeId,
+        user.workspace_id,
+      ],
+    );
+    if (completed) await touchContact(tx, created);
+    else await notifyAssignee(tx, user, created.id, assigneeId);
+    return created.id;
+  });
+  return c.json(await readActivity(user, id), 201);
 });
 
 activities.put("/:id", jsonValidator(updateActivitySchema), async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
+  const existing = await getActivity(user, idParam(c));
+  assertCanEdit(existing);
   const updates = c.req.valid("json");
+  if (Object.keys(updates).length === 0) throw badRequest("nothing_to_update", "No valid fields to update");
+  const changed = <T>(value: T | undefined, current: T) => (value === current ? null : value);
+  const { contact } = await checkLinks(user, {
+    contactId: changed(updates.contactId, existing.contact_id),
+    organizationId: changed(updates.organizationId, existing.organization_id),
+    dealId: changed(updates.dealId, existing.deal_id),
+  });
+  const reassigned = updates.assigneeId !== undefined && updates.assigneeId !== existing.assignee_id;
+  if (reassigned && updates.assigneeId !== user.id) await checkColleague(user, updates.assigneeId!);
 
-  const existing = await query<{ id: number; user_id: number; permissions: string | null }>(
-    `SELECT a.id, a.user_id, s.permissions
-     FROM activities a
-     LEFT JOIN shares s ON s.item_type = 'activity' AND s.item_id = a.id AND s.shared_with_user_id = $2
-     WHERE a.id = $1 AND (a.user_id = $2 OR s.id IS NOT NULL)`,
-    [id, user.id],
-  );
-  if (existing.length === 0) {
-    return c.json({ message: "Activity not found" }, 404);
+  const normalized: Record<string, unknown> = { ...updates };
+  for (const key of ["dueDate", "endAt", "description"] as const) {
+    if (key in updates) normalized[key] = updates[key] || null;
   }
-  const canEdit = existing[0].user_id === user.id || existing[0].permissions === "write";
-  if (!canEdit) {
-    return c.json({ message: "You don't have permission to edit this activity" }, 403);
-  }
-
-  const validationError = await validateForeignKeys(updates, existing[0].user_id);
-  if (validationError) {
-    return c.json({ message: validationError }, 400);
-  }
-
-  if (Object.keys(updates).length === 0) {
-    return c.json({ message: "No valid fields to update" }, 400);
-  }
-
-  // The form sends "" for a cleared date, which Postgres can't store as a date.
-  const normalizedUpdates: Record<string, unknown> = { ...updates };
-  if ("dueDate" in updates) {
-    normalizedUpdates.dueDate = updates.dueDate || null;
-  }
-
-  const { sql, values } = buildUpdateQuery("activities", normalizedUpdates, FIELD_MAP, Number(id));
-  const [updated] = await query<ActivityRow>(sql, values);
-
-  return c.json(updated);
+  if (contact?.category === "personal") normalized.isPrivate = true;
+  await withTransaction(async (tx) => {
+    const { sql, values } = buildUpdateQuery("activities", normalized, FIELD_MAP, existing.id, "id");
+    await tx(sql, values);
+    if (reassigned && !existing.completed) await notifyAssignee(tx, user, existing.id, updates.assigneeId!);
+  });
+  // Handing a private task to someone else can take it out of sight.
+  return c.json(await readActivity(user, existing.id).catch(() => ({ id: existing.id })));
 });
 
-activities.patch("/:id/toggle-complete", async (c) => {
+activities.patch("/:id/complete", jsonValidator(completeActivitySchema), async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
-
-  const updated = await withTransaction(async (tx) => {
-    const rows = await tx<ActivityRow>(
-      `UPDATE activities SET completed = NOT completed, updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1 AND user_id = $2
-       RETURNING *`,
-      [id, user.id],
+  const existing = await getActivity(user, idParam(c));
+  assertCanEdit(existing);
+  const { completed, direction } = c.req.valid("json");
+  await withTransaction(async (tx) => {
+    const [updated] = await tx<ActivityRow>(
+      `UPDATE activities SET completed = $2, completed_at = CASE WHEN $2 THEN COALESCE(completed_at, NOW()) END,
+         direction = COALESCE($3, direction), updated_at = NOW() WHERE id = $1 RETURNING *`,
+      [existing.id, completed, direction ?? null],
     );
-    const activity = rows[0];
-    if (activity?.completed && activity.contact_id) {
-      await tx(
-        `UPDATE contacts SET last_contacted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-         WHERE id = $1`,
-        [activity.contact_id],
-      );
-    }
-    return activity;
+    if (completed) await touchContact(tx, updated);
   });
-
-  if (!updated) {
-    return c.json({ message: "Activity not found" }, 404);
-  }
-  return c.json(updated);
+  return c.json(await readActivity(user, existing.id));
 });
 
 activities.delete("/:id", async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
-
-  const rows = await query<{ id: number }>(
-    "DELETE FROM activities WHERE id = $1 AND user_id = $2 RETURNING id",
-    [id, user.id],
-  );
-  if (rows.length === 0) {
-    return c.json({ message: "Activity not found or you don't have permission to delete it" }, 404);
-  }
+  const activity = await getActivity(user, idParam(c));
+  assertCanEdit(activity);
+  await withTransaction(async (tx) => {
+    await tx("DELETE FROM activities WHERE id = $1", [activity.id]);
+    // What a private activity said stays out of a log administrators can read.
+    const old = activity.is_private ? null : { type: activity.type, subject: activity.subject };
+    await audit(user, { action: "delete", type: "activity", id: activity.id, old }, tx);
+  });
   return c.json({ message: "Activity deleted successfully" });
 });
 

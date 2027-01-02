@@ -1,38 +1,16 @@
-import { pool } from "../../src/db/client.ts";
+import { env } from "../../src/config/env.ts";
+import { pool, query } from "../../src/db/client.ts";
+import { addressFailures, signInFailures } from "../../src/middleware/rateLimit.ts";
 
-const TABLES = [
-  "activity_notes",
-  "contact_notes",
-  "contact_important_dates",
-  "contact_relationships",
-  "contact_gift_ideas",
-  "shares",
-  "activities",
-  "deals",
-  "deal_stages",
-  "contacts",
-  "organizations",
-  "users",
-];
-
+/** Empties every table. Refuses to run on a database that isn't meant for tests. */
 export async function resetDb(): Promise<void> {
-  const connection = await pool.connect();
-  try {
-    await connection.queryArray(
-      `TRUNCATE TABLE ${TABLES.join(", ")} RESTART IDENTITY CASCADE`,
-    );
-    // system_settings is global, not per-user, and isn't in the truncate list above;
-    // reset it to defaults so mutations in one test don't leak into the next.
-    await connection.queryArray(`
-      UPDATE system_settings SET setting_value = CASE setting_key
-        WHEN 'registration_enabled' THEN 'true'
-        WHEN 'max_users' THEN '0'
-        ELSE setting_value
-      END
-    `);
-  } finally {
-    connection.release();
-  }
+  if (!env.dbName.includes("test")) throw new Error(`${env.dbName} is not a test database`);
+  const tables = await query<{ name: string }>(
+    "SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'",
+  );
+  await query(`TRUNCATE TABLE ${tables.map((t) => `"${t.name}"`).join(", ")} RESTART IDENTITY CASCADE`);
+  signInFailures.clear();
+  addressFailures.clear();
 }
 
 export async function closeTestDb(): Promise<void> {
