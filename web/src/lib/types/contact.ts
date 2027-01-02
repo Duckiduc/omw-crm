@@ -49,6 +49,28 @@ export type ContactUpdateValues = Partial<Omit<ContactFormValues, "organizationI
   organizationId?: number | null;
 };
 
+/** A contact read from an export file, not saved yet. */
+export interface ImportContact {
+  firstName: string;
+  lastName: string;
+  email?: string;
+  phone?: string;
+  position?: string;
+  organization?: string;
+  notes?: string;
+  tags?: string[];
+  status?: ContactStatus;
+  relationship?: ContactRelationship;
+  birthday?: string;
+  howWeMet?: string;
+}
+
+export interface ImportPreview {
+  /** `duplicate` says who the contact looks the same as, if anyone. */
+  contacts: (ImportContact & { duplicate: string | null })[];
+  skipped: number;
+}
+
 export interface ContactRelationshipLink {
   id: number;
   contactId: number;

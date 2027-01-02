@@ -64,7 +64,7 @@ organizations.get("/", queryValidator(listOrganizationsQuerySchema), async (c) =
   }
 
   const countParams = [...params];
-  dataSql += ` ORDER BY o.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+  dataSql += ` ORDER BY o.created_at DESC, o.id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
   params.push(limit, offset);
 
   const [countRows, dataRows] = await Promise.all([

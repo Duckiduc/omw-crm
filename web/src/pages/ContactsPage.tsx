@@ -3,10 +3,11 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { LayoutGrid, List, Pencil, Plus, Share2, Trash2 } from "lucide-react";
+import { LayoutGrid, List, Pencil, Plus, Share2, Trash2, Upload } from "lucide-react";
 import { FilterPills, Pager, SearchField, useStoredView, ViewToggle } from "@/components/PageControls";
 import { PersonAvatar } from "@/components/dashboard/PersonAvatar";
 import { ContactCard } from "@/components/domain/ContactCard";
+import { ImportContactsDialog } from "@/components/domain/ImportContactsDialog";
 import { ShareModal } from "@/components/domain/ShareModal";
 import { DatePicker } from "@/components/domain/DatePicker";
 import { Button } from "@/components/ui/button";
@@ -56,7 +57,7 @@ const STATUS_FILTERS = [{ value: "" as const, label: "All" }, ...CONTACT_STATUS_
 
 const contactFormSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required"),
-  lastName: z.string().trim().min(1, "Last name is required"),
+  lastName: z.string().trim(),
   email: z.string().trim().toLowerCase().email().optional().or(z.literal("")),
   phone: z.string().trim().optional(),
   position: z.string().trim().optional(),
@@ -97,7 +98,7 @@ export default function ContactsPage() {
   const confirm = useConfirm();
   const location = useLocation();
   const navigate = useNavigate();
-  const { mode } = useContactMode();
+  const { mode, setMode } = useContactMode();
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -109,6 +110,7 @@ export default function ContactsPage() {
   const [view, setView] = useStoredView("contacts", VIEW_NAMES);
 
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [sharingContact, setSharingContact] = useState<Contact | null>(null);
@@ -250,8 +252,11 @@ export default function ContactsPage() {
             {mode === "personal" ? "Personal contacts" : "Contacts"}
           </h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <ViewToggle options={[...VIEWS]} value={view} onChange={setView} />
+          <Button size="lg" variant="outline" onClick={() => setImportOpen(true)}>
+            <Upload /> Import
+          </Button>
           <Button size="lg" onClick={openCreateDialog}>
             <Plus /> Add contact
           </Button>
@@ -293,9 +298,14 @@ export default function ContactsPage() {
               {filtered ? "No contacts match your search and filters." : "People you add will show up here."}
             </p>
             {!filtered && (
-              <Button onClick={openCreateDialog}>
-                <Plus /> Add contact
-              </Button>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button onClick={openCreateDialog}>
+                  <Plus /> Add contact
+                </Button>
+                <Button variant="outline" onClick={() => setImportOpen(true)}>
+                  <Upload /> Import contacts
+                </Button>
+              </div>
             )}
           </div>
         ) : view === "cards" ? (
@@ -633,6 +643,22 @@ export default function ContactsPage() {
           </Form>
         </DialogContent>
       </Dialog>
+
+      <ImportContactsDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        defaultCategory={mode}
+        onImported={(category) => {
+          setSearch("");
+          setStatus("");
+          setPage(1);
+          setMode(category);
+          loadContacts();
+          organizationsApi.list({ limit: 100 }).then((res) => {
+            if (res.data) setOrganizations(res.data.organizations);
+          });
+        }}
+      />
 
       {sharingContact && (
         <ShareModal

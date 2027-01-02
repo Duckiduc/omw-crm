@@ -24,7 +24,7 @@ const birthday = z.string().trim().date().optional().or(z.literal(""));
 
 export const createContactSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required"),
-  lastName: z.string().trim().min(1, "Last name is required"),
+  lastName: z.string().trim().optional(),
   email,
   phone: z.string().trim().optional(),
   position: z.string().trim().optional(),
@@ -41,7 +41,7 @@ export const createContactSchema = z.object({
 
 export const updateContactSchema = z.object({
   firstName: z.string().trim().min(1).optional(),
-  lastName: z.string().trim().min(1).optional(),
+  lastName: z.string().trim().optional(),
   email,
   phone: z.string().trim().optional(),
   position: z.string().trim().optional(),
@@ -54,4 +54,24 @@ export const updateContactSchema = z.object({
   birthday,
   howWeMet: z.string().trim().optional(),
   checkInFrequencyDays: z.number().int().positive().optional().nullable(),
+});
+
+export const importContactsSchema = z.object({
+  category: contactCategoryEnum,
+  /** When false, contacts are only linked to organizations that already exist. */
+  createOrganizations: z.boolean(),
+  contacts: z.array(z.object({
+    firstName: z.string().trim().min(1, "First name is required").max(100),
+    lastName: z.string().trim().max(100),
+    email: z.string().trim().toLowerCase().email().max(255).optional(),
+    phone: z.string().trim().max(50).optional(),
+    position: z.string().trim().max(100).optional(),
+    organization: z.string().trim().max(255).optional(),
+    notes: z.string().trim().optional(),
+    tags: z.array(z.string()).optional(),
+    status: contactStatusEnum.optional(),
+    relationship: contactRelationshipEnum.optional(),
+    birthday: z.string().date().optional(),
+    howWeMet: z.string().trim().optional(),
+  })).min(1, "Select at least one contact").max(10_000, "Import at most 10,000 contacts at a time"),
 });

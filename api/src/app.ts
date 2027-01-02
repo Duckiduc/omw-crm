@@ -24,7 +24,14 @@ const app = new Hono<{ Variables: AppVariables }>();
 
 app.use(secureHeaders());
 app.use(rateLimit);
-app.use(bodyLimit({ maxSize: 10 * 1024 * 1024 }));
+// Phone exports embed contact photos, so they get far bigger than anything else.
+const IMPORT_PATH = "/api/contacts/import/preview";
+const importLimit = bodyLimit({
+  maxSize: 50 * 1024 * 1024,
+  onError: (c) => c.json({ message: "This file is too large. The limit is 50 MB." }, 413),
+});
+const defaultLimit = bodyLimit({ maxSize: 10 * 1024 * 1024 });
+app.use((c, next) => (c.req.path === IMPORT_PATH ? importLimit : defaultLimit)(c, next));
 
 app.get("/health", (c) => c.json({ status: "OK", timestamp: new Date().toISOString() }));
 app.get("/api/health", (c) => c.json({ status: "OK", timestamp: new Date().toISOString() }));

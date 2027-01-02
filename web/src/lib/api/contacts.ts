@@ -1,5 +1,12 @@
 import { request, requestFormData } from "./client";
-import type { Contact, ContactFormValues, ContactUpdateValues } from "@/lib/types/contact";
+import type {
+  Contact,
+  ContactCategory,
+  ContactFormValues,
+  ContactUpdateValues,
+  ImportContact,
+  ImportPreview,
+} from "@/lib/types/contact";
 import type { Pagination } from "@/lib/types/pagination";
 
 export interface ListContactsParams {
@@ -47,6 +54,18 @@ export const contactsApi = {
     formData.set("photo", file);
     return requestFormData<Contact>(`/contacts/${id}/photo`, formData);
   },
+
+  previewImport: (file: File) => {
+    const formData = new FormData();
+    formData.set("file", file);
+    return requestFormData<ImportPreview>("/contacts/import/preview", formData);
+  },
+
+  import: (payload: { category: ContactCategory; createOrganizations: boolean; contacts: ImportContact[] }) =>
+    request<{ imported: number; organizationsCreated: number }>("/contacts/import", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   removePhoto: (id: number) => request<Contact>(`/contacts/${id}/photo`, { method: "DELETE" }),
 };

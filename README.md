@@ -157,6 +157,8 @@ omw-crm/
 
 **Managing Contacts**: search, filter by tags/status, view full history (with notes) on the contact detail page.
 
+**Importing Contacts**: on the Contacts page, choose **Import** and pick a vCard (`.vcf`) or CSV file. Works with exports from Mac and iPhone contacts, Android, Google Contacts, LinkedIn and Outlook. You review the list first, and likely duplicates start unselected. Contact photos aren't imported.
+
 **Deal Management**: create deals with values, stages, and close dates; view them as a kanban board grouped by stage.
 
 **Sharing**: share a contact, deal, or activity with another user directly from its row — grant read-only or read/write access. See everything shared with or by you under "Shared Items".
