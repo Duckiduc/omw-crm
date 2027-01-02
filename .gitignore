@@ -29,3 +29,6 @@ npm-debug.log*
 # Backups and files of an install in this folder
 /backups/
 /.update.*/
+
+# Internal specs
+/SPEC/
