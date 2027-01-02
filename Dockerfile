@@ -23,7 +23,7 @@ RUN cd api && deno cache src/main.ts
 ENV ENVIRONMENT=production
 EXPOSE 3002
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=2s --retries=3 \
   CMD deno eval "try { const r = await fetch('http://localhost:3002/health'); Deno.exit(r.ok ? 0 : 1); } catch { Deno.exit(1); }"
 
 WORKDIR /workspace/api

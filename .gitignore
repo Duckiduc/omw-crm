@@ -26,5 +26,6 @@ api/uploads/
 *.log
 npm-debug.log*
 
-# DB backups (from `make backup-db`)
-backup.sql
+# Backups and files of an install in this folder
+/backups/
+/.update.*/

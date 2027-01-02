@@ -1,0 +1,4 @@
+# Builds the image from this folder instead of downloading it: see "make prod".
+services:
+  app:
+    build: .
