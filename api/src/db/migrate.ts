@@ -52,7 +52,8 @@ async function applyMigration(fileName: string): Promise<void> {
     await transaction.commit();
     console.log(`  applied ${fileName}`);
   } catch (error) {
-    await transaction.rollback();
+    // A failed statement has already ended the transaction; the error below is the one to show.
+    await transaction.rollback().catch(() => {});
     throw new Error(`Migration ${fileName} failed: ${error instanceof Error ? error.message : error}`);
   } finally {
     connection.release();

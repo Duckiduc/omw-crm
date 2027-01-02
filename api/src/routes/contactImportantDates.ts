@@ -8,7 +8,9 @@ import {
   createContactImportantDateSchema,
   updateContactImportantDateSchema,
 } from "../schemas/contactImportantDates.schema.ts";
-import type { AppVariables } from "../types/hono.ts";
+import type { AppVariables, SessionUser } from "../types/hono.ts";
+import { assertCanEdit, getContact, visibleContacts } from "../utils/access.ts";
+import { badRequest, idParam, notFound } from "../utils/errors.ts";
 import type { ContactImportantDateRow } from "../types/db.ts";
 
 const contactImportantDates = new Hono<{ Variables: AppVariables }>();
@@ -25,29 +27,12 @@ function toDto(row: ContactImportantDateRow) {
   };
 }
 
-async function checkContactAccess(contactId: string | number, userId: number) {
-  const rows = await query<{ id: number; user_id: number; permissions: string | null }>(
-    `SELECT c.id, c.user_id, s.permissions
-     FROM contacts c
-     LEFT JOIN shares s ON s.item_type = 'contact' AND s.item_id = c.id AND s.shared_with_user_id = $2
-     WHERE c.id = $1 AND (c.user_id = $2 OR s.id IS NOT NULL)`,
-    [contactId, userId],
-  );
-  return rows[0] ?? null;
-}
-
-async function checkImportantDateAccess(id: string | number, userId: number) {
-  const rows = await query<
-    { id: number; contact_id: number; user_id: number; permissions: string | null }
-  >(
-    `SELECT d.id, d.contact_id, c.user_id, s.permissions
-     FROM contact_important_dates d
-     JOIN contacts c ON c.id = d.contact_id
-     LEFT JOIN shares s ON s.item_type = 'contact' AND s.item_id = c.id AND s.shared_with_user_id = $2
-     WHERE d.id = $1 AND (c.user_id = $2 OR s.id IS NOT NULL)`,
-    [id, userId],
-  );
-  return rows[0] ?? null;
+/** The contact a date belongs to. Hidden contacts hide their dates. */
+async function getParent(user: SessionUser, id: number) {
+  const [row] = await query<{ contact_id: number }>("SELECT contact_id FROM contact_important_dates WHERE id = $1", [id]);
+  if (!row) throw notFound("Important date");
+  const contact = await getContact(user, row.contact_id);
+  assertCanEdit(contact);
 }
 
 function nextOccurrence(date: Date, recurring: boolean): Date {
@@ -72,8 +57,7 @@ contactImportantDates.get("/upcoming", async (c) => {
     `SELECT d.*, c.first_name AS contact_first_name, c.last_name AS contact_last_name
      FROM contact_important_dates d
      JOIN contacts c ON c.id = d.contact_id
-     WHERE c.user_id = $1 AND c.category = 'personal'`,
-    [user.id],
+     WHERE ${visibleContacts(user)} AND c.category = 'personal'`,
   );
 
   const upcoming = rows
@@ -91,12 +75,7 @@ contactImportantDates.get("/upcoming", async (c) => {
 
 contactImportantDates.get("/contact/:contactId", async (c) => {
   const user = c.get("user");
-  const contactId = c.req.param("contactId");
-
-  const access = await checkContactAccess(contactId, user.id);
-  if (!access) {
-    return c.json({ message: "Contact not found" }, 404);
-  }
+  const contactId = (await getContact(user, idParam(c, "contactId"))).id;
 
   const rows = await query<ContactImportantDateRow>(
     `SELECT * FROM contact_important_dates WHERE contact_id = $1 ORDER BY date ASC`,
@@ -110,14 +89,7 @@ contactImportantDates.post("/", jsonValidator(createContactImportantDateSchema),
   const user = c.get("user");
   const { contactId, label, date, recurring } = c.req.valid("json");
 
-  const access = await checkContactAccess(contactId, user.id);
-  if (!access) {
-    return c.json({ message: "Contact not found" }, 404);
-  }
-  const canWrite = access.user_id === user.id || access.permissions === "write";
-  if (!canWrite) {
-    return c.json({ message: "You don't have permission to add dates to this contact" }, 403);
-  }
+  assertCanEdit(await getContact(user, contactId));
 
   const [created] = await query<ContactImportantDateRow>(
     `INSERT INTO contact_important_dates (contact_id, label, date, recurring)
@@ -131,23 +103,16 @@ contactImportantDates.post("/", jsonValidator(createContactImportantDateSchema),
 
 contactImportantDates.put("/:id", jsonValidator(updateContactImportantDateSchema), async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
+  const id = idParam(c);
   const updates = c.req.valid("json");
 
-  const access = await checkImportantDateAccess(id, user.id);
-  if (!access) {
-    return c.json({ message: "Important date not found" }, 404);
-  }
-  const canWrite = access.user_id === user.id || access.permissions === "write";
-  if (!canWrite) {
-    return c.json({ message: "You don't have permission to edit this date" }, 403);
-  }
+  await getParent(user, id);
 
   if (Object.keys(updates).length === 0) {
-    return c.json({ message: "No valid fields to update" }, 400);
+    throw badRequest("nothing_to_update", "No valid fields to update");
   }
 
-  const { sql, values } = buildUpdateQuery("contact_important_dates", updates, {}, Number(id));
+  const { sql, values } = buildUpdateQuery("contact_important_dates", updates, {}, id);
   const [updated] = await query<ContactImportantDateRow>(sql, values);
 
   return c.json(toDto(updated));
@@ -155,16 +120,9 @@ contactImportantDates.put("/:id", jsonValidator(updateContactImportantDateSchema
 
 contactImportantDates.delete("/:id", async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
+  const id = idParam(c);
 
-  const access = await checkImportantDateAccess(id, user.id);
-  if (!access) {
-    return c.json({ message: "Important date not found" }, 404);
-  }
-  const canWrite = access.user_id === user.id || access.permissions === "write";
-  if (!canWrite) {
-    return c.json({ message: "You don't have permission to delete this date" }, 403);
-  }
+  await getParent(user, id);
 
   await query("DELETE FROM contact_important_dates WHERE id = $1", [id]);
   return c.json({ message: "Important date deleted successfully" });

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pageSchema, scopeSchema } from "../utils/list.ts";
 
 export const contactStatusEnum = z.enum(["hot", "warm", "cold", "all_good"]);
 export const contactCategoryEnum = z.enum(["personal", "professional"]);
@@ -10,68 +11,50 @@ export const contactRelationshipEnum = z.enum([
   "other",
 ]);
 
+export const permissionChannelEnum = z.enum(["email", "phone"]);
+
 export const listContactsQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).optional(),
-  limit: z.coerce.number().int().min(1).max(100).optional(),
+  ...pageSchema,
   search: z.string().trim().optional(),
   tags: z.string().trim().optional(),
   status: contactStatusEnum.optional(),
   category: contactCategoryEnum.optional(),
+  scope: scopeSchema,
+  ownerId: z.coerce.number().int().optional(),
+  organizationId: z.coerce.number().int().optional(),
+  /** Only people who may be prospected this way. */
+  reachableBy: permissionChannelEnum.optional(),
 });
 
-const email = z.string().trim().toLowerCase().email().optional().or(z.literal(""));
-const birthday = z.string().trim().date().optional().or(z.literal(""));
+const text = (max: number) => z.string().trim().max(max).nullable().optional();
+const fields = {
+  email: z.string().trim().toLowerCase().email().max(255).nullable().optional().or(z.literal("")),
+  phone: text(50),
+  position: text(100),
+  organizationId: z.coerce.number().int().nullable().optional(),
+  notes: z.string().trim().nullable().optional(),
+  tags: z.array(z.string().trim().max(50)).max(50).optional(),
+  status: contactStatusEnum.optional(),
+  relationship: contactRelationshipEnum.nullable().optional(),
+  birthday: z.string().trim().date().nullable().optional().or(z.literal("")),
+  howWeMet: z.string().trim().nullable().optional(),
+  checkInFrequencyDays: z.number().int().positive().nullable().optional(),
+  dataSource: text(255),
+  audience: z.enum(["professional", "consumer"]).optional(),
+  ownerId: z.number().int().optional(),
+};
 
 export const createContactSchema = z.object({
-  firstName: z.string().trim().min(1, "First name is required"),
-  lastName: z.string().trim().optional(),
-  email,
-  phone: z.string().trim().optional(),
-  position: z.string().trim().optional(),
-  organizationId: z.coerce.number().int().optional(),
-  notes: z.string().trim().optional(),
-  tags: z.array(z.string()).optional(),
-  status: contactStatusEnum.optional(),
-  category: contactCategoryEnum.optional(),
-  relationship: contactRelationshipEnum.optional(),
-  birthday,
-  howWeMet: z.string().trim().optional(),
-  checkInFrequencyDays: z.number().int().positive().optional().nullable(),
+  firstName: z.string().trim().max(100).default(""),
+  lastName: z.string().trim().max(100).default(""),
+  category: contactCategoryEnum.default("professional"),
+  ...fields,
+  /** Set after the user has seen the likely duplicates. */
+  allowDuplicate: z.boolean().optional(),
 });
 
 export const updateContactSchema = z.object({
-  firstName: z.string().trim().min(1).optional(),
-  lastName: z.string().trim().optional(),
-  email,
-  phone: z.string().trim().optional(),
-  position: z.string().trim().optional(),
-  organizationId: z.coerce.number().int().optional().nullable(),
-  notes: z.string().trim().optional(),
-  tags: z.array(z.string()).optional(),
-  status: contactStatusEnum.optional(),
-  category: contactCategoryEnum.optional(),
-  relationship: contactRelationshipEnum.optional(),
-  birthday,
-  howWeMet: z.string().trim().optional(),
-  checkInFrequencyDays: z.number().int().positive().optional().nullable(),
-});
-
-export const importContactsSchema = z.object({
-  category: contactCategoryEnum,
-  /** When false, contacts are only linked to organizations that already exist. */
-  createOrganizations: z.boolean(),
-  contacts: z.array(z.object({
-    firstName: z.string().trim().min(1, "First name is required").max(100),
-    lastName: z.string().trim().max(100),
-    email: z.string().trim().toLowerCase().email().max(255).optional(),
-    phone: z.string().trim().max(50).optional(),
-    position: z.string().trim().max(100).optional(),
-    organization: z.string().trim().max(255).optional(),
-    notes: z.string().trim().optional(),
-    tags: z.array(z.string()).optional(),
-    status: contactStatusEnum.optional(),
-    relationship: contactRelationshipEnum.optional(),
-    birthday: z.string().date().optional(),
-    howWeMet: z.string().trim().optional(),
-  })).min(1, "Select at least one contact").max(10_000, "Import at most 10,000 contacts at a time"),
+  firstName: z.string().trim().max(100).optional(),
+  lastName: z.string().trim().max(100).optional(),
+  ...fields,
 });

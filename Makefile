@@ -1,94 +1,64 @@
-# OMW CRM Project Management
-#
-# Local development runs natively (`deno task dev` in api/ and web/) rather
-# than in containers — see README.md. Docker is for Postgres in dev and for
-# the full production image (one Deno process, API + built frontend).
+# The app runs natively in development, and in Docker on a server: see README.md.
+COMPOSE = docker compose -f docker-compose.yml -f docker-compose.build.yml
+DB_DEV = docker compose -f docker-compose.dev.yml
 
-.PHONY: help dev dev-db prod sync-db-password build stop clean logs migrate migrate-local \
-        seed-admin seed-demo test db-shell app-shell status restart backup-db restore-db
+.PHONY: help dev dev-db stop-dev-db migrate seed-demo test test-install check prod backup logs stop db-shell
 
-help: ## Show this help message
-	@echo "OMW CRM Commands:"
-	@echo ""
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
+help: ## Show this list
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
-dev-db: ## Start just Postgres in Docker for local dev
-	docker-compose -f docker-compose.dev.yml up -d
-
-dev: ## Run the api and web dev servers natively (Ctrl+C stops both)
+dev: ## Run the API and the web app for development (Ctrl+C stops both)
 	@trap 'kill 0' EXIT; \
 	(cd api && deno task dev) & \
 	(cd web && deno task dev) & \
 	wait
 
-# No prerequisites, so make only runs this when .env is missing.
-.env:
-	./init-env.sh
+dev-db: ## Start a development database in Docker
+	$(DB_DEV) up -d
 
-prod: .env sync-db-password ## Build and start the production container (app + db)
-	docker-compose up --build -d
+stop-dev-db: ## Stop the development database, keeping its data
+	$(DB_DEV) down
 
-# Postgres only reads its password when the database is first created, so an
-# existing database needs to be told about the one in .env.
-sync-db-password: .env ## Set the production database password to the one in .env
-	docker-compose up -d db
-	@for i in $$(seq 60); do \
-		docker-compose exec -T db pg_isready -q -h 127.0.0.1 -U postgres && break; \
-		[ $$i -lt 60 ] || { echo "The database did not start."; exit 1; }; \
-		sleep 1; \
-	done
-	@echo "ALTER USER postgres PASSWORD :'pw';" | docker-compose exec -T db \
-		sh -c 'psql -q -v ON_ERROR_STOP=1 -v pw="$$POSTGRES_PASSWORD" -U postgres -d omw_crm'
-
-build: .env ## Build the production image without starting it
-	docker-compose build
-
-stop: ## Stop all running containers
-	docker-compose -f docker-compose.dev.yml down
-	@[ ! -f .env ] || docker-compose down
-
-clean: ## Stop containers and remove volumes (⚠️  deletes data)
-	docker-compose -f docker-compose.dev.yml down -v
-	@[ ! -f .env ] || docker-compose down -v
-	docker system prune -f
-
-logs: ## Show logs from the production app container
-	docker-compose logs -f app
-
-logs-db: ## Show database logs
-	docker-compose logs -f db
-
-migrate: ## Run database migrations against the production container
-	docker-compose exec app deno task migrate
-
-migrate-local: ## Run database migrations against a local dev database
+migrate: ## Apply database changes to the development database
 	cd api && deno task migrate
 
-seed-admin: ## Bootstrap the default admin user (local dev)
-	cd api && deno task seed:admin
-
-seed-demo: ## Add a demo account with sample data (local dev, safe to rerun)
+seed-demo: ## Add a demo workspace to the development database
 	cd api && deno task seed:demo
 
-test: ## Run the backend test suite
+test: ## Run the API tests
 	cd api && deno task test
 
-db-shell: ## Access the database shell
-	docker-compose exec db psql -U postgres -d omw_crm
+check: ## Check types and style, and build the web app
+	cd api && deno check src/main.ts && deno lint
+	cd web && deno task check && deno task lint && deno task build
 
-app-shell: ## Access the production app container shell
-	docker-compose exec app sh
+test-install: ## Try the installer, an update and a failing update in Docker
+	docker/test-install.sh
 
-status: ## Show container status
-	docker-compose ps
+# Postgres only reads its password when the database is first created, so one
+# made by an older version is told about the password in .env.
+prod: ## Build from this folder and run it on this server, after a backup
+	./init-env.sh
+	$(COMPOSE) build app
+	mkdir -p backups
+	$(COMPOSE) down
+	$(COMPOSE) up -d --wait db
+	@echo "ALTER USER postgres PASSWORD :'pw';" | $(COMPOSE) exec -T db \
+		sh -c 'psql -q -v ON_ERROR_STOP=1 -v pw="$$POSTGRES_PASSWORD" -U postgres -d omw_crm'
+	$(COMPOSE) run --rm -T backup sh /scripts/backup.sh now before-update
+	$(COMPOSE) run --rm -T app deno run -A src/db/migrate.ts
+	$(COMPOSE) up -d --wait
+	@echo "Running at $$(sed -n 's/^APP_URL=//p' .env)"
+	@echo "On a new server, create the workspace at $$(sed -n 's/^APP_URL=//p' .env)/setup?code=$$(sed -n 's/^SETUP_CODE=//p' .env)"
 
-restart: ## Restart the production containers
-	docker-compose restart
+backup: ## Back up the server now, into backups/
+	docker compose run --rm -T backup sh /scripts/backup.sh now
 
-backup-db: ## Backup database to backup.sql
-	docker-compose exec db pg_dump -U postgres omw_crm > backup.sql
-	@echo "Database backed up to backup.sql"
+logs: ## Follow the server's messages
+	docker compose logs -f app
 
-restore-db: ## Restore database from backup.sql
-	docker-compose exec -T db psql -U postgres omw_crm < backup.sql
-	@echo "Database restored from backup.sql"
+stop: ## Stop the server, keeping its data
+	docker compose down
+
+db-shell: ## Open a database prompt on the server
+	docker compose exec db psql -U postgres -d omw_crm

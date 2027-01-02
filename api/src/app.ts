@@ -9,46 +9,78 @@ import contacts from "./routes/contacts.ts";
 import organizations from "./routes/organizations.ts";
 import deals from "./routes/deals.ts";
 import activities from "./routes/activities.ts";
-import contactNotes from "./routes/contactNotes.ts";
 import contactImportantDates from "./routes/contactImportantDates.ts";
 import contactRelationships from "./routes/contactRelationships.ts";
 import contactGiftIdeas from "./routes/contactGiftIdeas.ts";
 import activityNotes from "./routes/activityNotes.ts";
 import admin from "./routes/admin.ts";
-import shares from "./routes/shares.ts";
+import files, { MAX_FILE_SIZE } from "./routes/files.ts";
+import imports from "./routes/imports.ts";
+import members from "./routes/members.ts";
+import merge from "./routes/merge.ts";
+import notifications from "./routes/notifications.ts";
+import privacy from "./routes/privacy.ts";
+import setup from "./routes/setup.ts";
+import system from "./routes/system.ts";
+import workday from "./routes/workday.ts";
+import { ApiError } from "./utils/errors.ts";
 import uploads from "./routes/uploads.ts";
 import { env } from "./config/env.ts";
 import type { AppVariables } from "./types/hono.ts";
 
 const app = new Hono<{ Variables: AppVariables }>();
 
-app.use(secureHeaders());
-app.use(rateLimit);
-// Phone exports embed contact photos, so they get far bigger than anything else.
-const IMPORT_PATH = "/api/contacts/import/preview";
-const importLimit = bodyLimit({
-  maxSize: 50 * 1024 * 1024,
-  onError: (c) => c.json({ message: "This file is too large. The limit is 50 MB." }, 413),
+app.use(secureHeaders({
+  contentSecurityPolicy: {
+    defaultSrc: ["'self'"],
+    // Styles are also set from scripts, by the charts and the drag and drop.
+    styleSrc: ["'self'", "'unsafe-inline'"],
+    imgSrc: ["'self'", "data:", "blob:"],
+    fontSrc: ["'self'", "data:"],
+    objectSrc: ["'none'"],
+    baseUri: ["'self'"],
+    frameAncestors: ["'none'"],
+  },
+}));
+app.use("/api/*", rateLimit);
+
+const MB = 1024 * 1024;
+const limits: Record<string, number> = {
+  // Phone exports embed contact photos, so they get far bigger than anything else.
+  "/api/imports/preview": 50 * MB,
+  "/api/files": MAX_FILE_SIZE + MB,
+};
+app.use((c, next) => {
+  const maxSize = limits[c.req.path] ?? 10 * MB;
+  return bodyLimit({
+    maxSize,
+    onError: (c) => c.json({ code: "file_too_large", message: "This file is too large" }, 413),
+  })(c, next);
 });
-const defaultLimit = bodyLimit({ maxSize: 10 * 1024 * 1024 });
-app.use((c, next) => (c.req.path === IMPORT_PATH ? importLimit : defaultLimit)(c, next));
 
 app.get("/health", (c) => c.json({ status: "OK", timestamp: new Date().toISOString() }));
 app.get("/api/health", (c) => c.json({ status: "OK", timestamp: new Date().toISOString() }));
 
+app.route("/api/setup", setup);
 app.route("/api/auth", auth);
 app.route("/api/contacts", contacts);
 app.route("/api/organizations", organizations);
 app.route("/api/deals", deals);
 app.route("/api/activities", activities);
-app.route("/api/contact-notes", contactNotes);
 app.route("/api/contact-important-dates", contactImportantDates);
 app.route("/api/contact-relationships", contactRelationships);
 app.route("/api/contact-gift-ideas", contactGiftIdeas);
 app.route("/api/activity-notes", activityNotes);
 app.route("/api/admin", admin);
-app.route("/api/shares", shares);
+app.route("/api/files", files);
+app.route("/api/imports", imports);
+app.route("/api/members", members);
+app.route("/api/merge", merge);
+app.route("/api/notifications", notifications);
+app.route("/api/privacy", privacy);
+app.route("/api/system", system);
 app.route("/api/uploads", uploads);
+app.route("/api", workday);
 
 // Production: serve the built frontend from the same process/port (see
 // "Unified architecture" — Vite's dev proxy plays this role in development).
@@ -61,15 +93,18 @@ app.get("*", (c, next) => {
   return serveStatic({ root: STATIC_ROOT, path: "index.html" })(c, next);
 });
 
-app.notFound((c) => c.json({ message: "Not found" }, 404));
+app.notFound((c) => c.json({ code: "not_found", message: "Not found" }, 404));
 
 app.onError((err, c) => {
+  if (err instanceof ApiError) {
+    return c.json({ code: err.code, message: err.message, details: err.details }, err.status);
+  }
   if (err instanceof HTTPException) {
     return err.getResponse();
   }
   console.error(err);
   const message = env.isProduction ? "Internal server error" : err.message;
-  return c.json({ message }, 500);
+  return c.json({ code: "server_error", message }, 500);
 });
 
 export default app;

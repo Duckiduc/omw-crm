@@ -68,9 +68,11 @@ export function decodeText(bytes: Uint8Array): string {
   }
 }
 
+export const isVCard = (text: string) => /^\s*BEGIN:VCARD/i.test(text.replaceAll("\0", ""));
+
 export function parseContactsFile(text: string): ParsedContacts {
   const clean = text.replaceAll("\0", "");
-  const raws = /^\s*BEGIN:VCARD/i.test(clean) ? parseVCards(clean) : parseCsvRows(clean);
+  const raws = isVCard(clean) ? parseVCards(clean) : parseCsvRows(clean);
   const contacts = raws.map(toContact).filter((contact) => contact !== null);
   return { contacts, skipped: raws.length - contacts.length };
 }
@@ -155,7 +157,11 @@ function unique(values: string[], key: (value: string) => string): string[] {
 
 /** A full date goes in the birthday field. Anything else is kept as a note. */
 function parseBirthday(raw: string): { date?: string; note?: string } {
-  const value = raw.trim();
+  // French order, as spreadsheets here write it.
+  const value = raw.trim().replace(
+    /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/,
+    (_, day: string, month: string, year: string) => `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`,
+  );
   const full = value.match(/^(\d{4})[-/.]?(\d{2})[-/.]?(\d{2})(?!\d)/);
   const partial = value.match(/^--(\d{2})-?(\d{2})(?!\d)/);
   const [year, month, day] = full
@@ -173,7 +179,7 @@ function parseBirthday(raw: string): { date?: string; note?: string } {
 
 // --- CSV: LinkedIn, Google Contacts, Outlook and plain spreadsheets ---
 
-type CsvField =
+export type CsvField =
   | Exclude<keyof RawContact, "emails" | "phones" | "notes" | "isCompany">
   | "middleName"
   | "email"
@@ -223,49 +229,156 @@ const CSV_HEADERS: Record<string, CsvField> = {
   howwemet: "howWeMet",
   url: "url",
   connectedon: "connectedOn",
+  prenom: "firstName",
+  nom: "lastName",
+  nomdefamille: "lastName",
+  nomcomplet: "fullName",
+  nometprenom: "fullName",
+  prenometnom: "fullName",
+  contact: "fullName",
+  poste: "position",
+  fonction: "position",
+  societe: "organization",
+  entreprise: "organization",
+  raisonsociale: "organization",
+  organisme: "organization",
+  commentaire: "note",
+  commentaires: "note",
+  remarque: "note",
+  remarques: "note",
+  etiquettes: "tags",
+  etiquette: "tags",
+  statut: "status",
+  relation: "relationship",
+  datedenaissance: "birthday",
+  anniversaire: "birthday",
 };
 
+/** What a column can be matched to on the import screen. */
+export const CONTACT_COLUMNS: CsvField[] = [
+  "firstName", "lastName", "fullName", "email", "phone", "position", "organization", "note", "tags", "birthday",
+];
+
+/** "Téléphone portable" gives "telephoneportable". */
+export const headerKey = (header: string) =>
+  header.normalize("NFD").toLowerCase().replace(/[^a-z0-9]/g, "");
+
 function csvField(header: string): CsvField | undefined {
-  const key = header.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const key = headerKey(header);
   if (Object.hasOwn(CSV_HEADERS, key)) return CSV_HEADERS[key];
-  if (/^e?mail\d*(address|value)?$/.test(key)) return "email";
+  if (/^((adresse)?(e?mail|courriel)\d*(address|value|pro|professionnel)?)$/.test(key)) return "email";
   if (/^((mobile|cell|home|work|business|primary|other)?(tele)?phone\d*(number|value)?|mobile|cell|tel)$/.test(key)) {
     return "phone";
   }
+  if (/^(tel|telephone|numero)?(fixe|mobile|portable|pro|professionnel|direct|bureau|telephone)\d*$/.test(key)) return "phone";
   return undefined;
 }
 
-function parseCsvRows(text: string): RawContact[] {
-  // Exports can start with a few lines of notes (LinkedIn does), and the separator
-  // depends on the country, so keep the combination that recognizes the most columns.
-  let best: { rows: string[][]; fields: (CsvField | undefined)[]; known: number } | null = null;
-  for (const separator of [",", ";", "\t"]) {
+export interface Table<F extends string> {
+  headers: string[];
+  rows: string[][];
+  /** Line of the first row in the file, for error messages. */
+  firstLine: number;
+  /** One per column: what we think it holds. */
+  fields: (F | null)[];
+}
+
+/** Finds the header line. Exports can start with a few lines of notes. */
+export function findHeader<F extends string>(
+  rows: string[][],
+  recognize: (header: string) => F | undefined,
+  isHeader: (fields: (F | undefined)[]) => boolean,
+): (Table<F> & { known: number }) | null {
+  let best: (Table<F> & { known: number }) | null = null;
+  for (const [index, row] of rows.slice(0, 20).entries()) {
+    const fields = row.map(recognize);
+    const known = fields.filter(Boolean).length;
+    if (isHeader(fields) && known > (best?.known ?? 0)) {
+      best = {
+        headers: row.map((cell) => cell.trim()),
+        rows: rows.slice(index + 1),
+        firstLine: index + 2,
+        fields: fields.map((field) => field ?? null),
+        known,
+      };
+    }
+  }
+  return best;
+}
+
+/** Reads CSV text with whichever separator makes the most sense of its columns. */
+export function readCsv<F extends string>(
+  text: string,
+  recognize: (header: string) => F | undefined,
+  isHeader: (fields: (F | undefined)[]) => boolean,
+): Table<F> | null {
+  let best: (Table<F> & { known: number }) | null = null;
+  let widest: string[][] = [];
+  for (const separator of [";", ",", "\t"]) {
     let rows: string[][];
     try {
       rows = parseCsv(text, { separator, lazyQuotes: true });
     } catch {
       continue;
     }
-    for (const [index, row] of rows.slice(0, 20).entries()) {
-      const fields = row.map(csvField);
-      const hasName = fields.some((f) => f === "firstName" || f === "lastName" || f === "fullName");
-      const known = fields.filter(Boolean).length;
-      if (hasName && known > (best?.known ?? 0)) {
-        best = { rows: rows.slice(index + 1), fields, known };
-      }
-    }
+    if ((rows[0]?.length ?? 0) > (widest[0]?.length ?? 1)) widest = rows;
+    const found = findHeader(rows, recognize, isHeader);
+    if (found && found.known > (best?.known ?? 0)) best = found;
   }
-  if (!best) {
+  return best ?? unknownHeader(widest);
+}
+
+/** Nothing recognized: the first line is taken as the header and columns are matched by hand. */
+export function unknownHeader<F extends string>(rows: string[][]): Table<F> | null {
+  if (rows.length < 2 || rows[0].length < 2) return null;
+  return {
+    headers: rows[0].map((cell) => cell.trim()),
+    rows: rows.slice(1),
+    firstLine: 2,
+    fields: rows[0].map(() => null),
+  };
+}
+
+const hasNameColumn = (fields: (CsvField | undefined)[]) =>
+  fields.some((f) => f === "firstName" || f === "lastName" || f === "fullName");
+
+/** In French files "Nom" is the last name next to "Prénom", and the full name on its own. */
+function settleName(table: Table<CsvField> | null): Table<CsvField> | null {
+  if (table && !table.fields.includes("firstName") && !table.fields.includes("fullName")) {
+    const index = table.headers.findIndex((header) => headerKey(header) === "nom");
+    if (index >= 0) table.fields[index] = "fullName";
+  }
+  return table;
+}
+
+export const contactTable = {
+  fromCsv: (text: string) => settleName(readCsv(text.replaceAll("\0", ""), csvField, hasNameColumn)),
+  fromRows: (rows: string[][]) => settleName(findHeader(rows, csvField, hasNameColumn) ?? unknownHeader(rows)),
+};
+
+/** One entry per non-empty row; the contact is null when the row has no name. */
+export function contactsFromTable(table: Table<CsvField>): { line: number; contact: ImportedContact | null }[] {
+  return table.rows.flatMap((row, index) =>
+    row.some((cell) => cell.trim())
+      ? [{ line: table.firstLine + index, contact: toContact(rowToRaw(row, table.fields)) }]
+      : []
+  );
+}
+
+function parseCsvRows(text: string): RawContact[] {
+  const table = contactTable.fromCsv(text);
+  if (!table || !hasNameColumn(table.fields.map((f) => f ?? undefined))) {
     throw new ImportFileError(
       "No contacts found. Use a vCard (.vcf) file, or a CSV file with a column for names.",
     );
   }
+  return table.rows.filter((row) => row.some((cell) => cell.trim())).map((row) => rowToRaw(row, table.fields));
+}
 
-  const { rows, fields } = best;
+function rowToRaw(row: string[], fields: (CsvField | null)[]): RawContact {
   // Outlook has both "Title" (Mr, Ms) and "Job Title".
   const titleIsPosition = !fields.includes("position");
 
-  return rows.filter((row) => row.some((cell) => cell.trim())).map((row) => {
     const raw = emptyRaw();
     let middleName = "";
     for (const [index, field] of fields.entries()) {
@@ -304,7 +417,6 @@ function parseCsvRows(text: string): RawContact[] {
     }
     if (middleName) raw.firstName = [raw.firstName, middleName].filter(Boolean).join(" ");
     return raw;
-  });
 }
 
 // --- vCard: Mac, iPhone and Android exports (versions 2.1, 3.0 and 4.0) ---

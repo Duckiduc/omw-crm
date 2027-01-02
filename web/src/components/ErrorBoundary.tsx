@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import i18n from "@/lib/i18n";
 
 interface Props {
   children: ReactNode;
@@ -25,18 +25,10 @@ export class ErrorBoundary extends Component<Props, State> {
     if (this.state.hasError) {
       return (
         <div className="flex min-h-svh items-center justify-center p-6">
-          <Card className="w-full max-w-sm">
-            <CardHeader>
-              <CardTitle>Something went wrong</CardTitle>
-              <CardDescription>An unexpected error occurred.</CardDescription>
-            </CardHeader>
-            <CardContent className="flex gap-2">
-              <Button onClick={() => this.setState({ hasError: false })}>Try again</Button>
-              <Button variant="outline" onClick={() => window.location.reload()}>
-                Refresh page
-              </Button>
-            </CardContent>
-          </Card>
+          <div className="bg-panel grid w-full max-w-sm gap-4 rounded-[2rem] p-7">
+            <h1 className="text-lg font-semibold">{i18n.t("errors.server_error")}</h1>
+            <Button onClick={() => window.location.reload()}>{i18n.t("common.tryAgain")}</Button>
+          </div>
         </div>
       );
     }

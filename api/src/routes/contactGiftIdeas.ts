@@ -7,7 +7,9 @@ import {
   createContactGiftIdeaSchema,
   updateContactGiftIdeaSchema,
 } from "../schemas/contactGiftIdeas.schema.ts";
-import type { AppVariables } from "../types/hono.ts";
+import type { AppVariables, SessionUser } from "../types/hono.ts";
+import { assertCanEdit, getContact } from "../utils/access.ts";
+import { badRequest, idParam, notFound } from "../utils/errors.ts";
 import type { ContactGiftIdeaRow } from "../types/db.ts";
 
 const contactGiftIdeas = new Hono<{ Variables: AppVariables }>();
@@ -24,39 +26,17 @@ function toDto(row: ContactGiftIdeaRow) {
   };
 }
 
-async function checkContactAccess(contactId: string | number, userId: number) {
-  const rows = await query<{ id: number; user_id: number; permissions: string | null }>(
-    `SELECT c.id, c.user_id, s.permissions
-     FROM contacts c
-     LEFT JOIN shares s ON s.item_type = 'contact' AND s.item_id = c.id AND s.shared_with_user_id = $2
-     WHERE c.id = $1 AND (c.user_id = $2 OR s.id IS NOT NULL)`,
-    [contactId, userId],
-  );
-  return rows[0] ?? null;
-}
-
-async function checkGiftIdeaAccess(id: string | number, userId: number) {
-  const rows = await query<
-    { id: number; contact_id: number; user_id: number; permissions: string | null }
-  >(
-    `SELECT g.id, g.contact_id, c.user_id, s.permissions
-     FROM contact_gift_ideas g
-     JOIN contacts c ON c.id = g.contact_id
-     LEFT JOIN shares s ON s.item_type = 'contact' AND s.item_id = c.id AND s.shared_with_user_id = $2
-     WHERE g.id = $1 AND (c.user_id = $2 OR s.id IS NOT NULL)`,
-    [id, userId],
-  );
-  return rows[0] ?? null;
+/** The contact a gift idea belongs to. Hidden contacts hide their gift ideas. */
+async function getParent(user: SessionUser, id: number) {
+  const [row] = await query<{ contact_id: number }>("SELECT contact_id FROM contact_gift_ideas WHERE id = $1", [id]);
+  if (!row) throw notFound("Gift idea");
+  const contact = await getContact(user, row.contact_id);
+  assertCanEdit(contact);
 }
 
 contactGiftIdeas.get("/contact/:contactId", async (c) => {
   const user = c.get("user");
-  const contactId = c.req.param("contactId");
-
-  const access = await checkContactAccess(contactId, user.id);
-  if (!access) {
-    return c.json({ message: "Contact not found" }, 404);
-  }
+  const contactId = (await getContact(user, idParam(c, "contactId"))).id;
 
   const rows = await query<ContactGiftIdeaRow>(
     `SELECT * FROM contact_gift_ideas WHERE contact_id = $1 ORDER BY purchased ASC, created_at DESC`,
@@ -70,14 +50,7 @@ contactGiftIdeas.post("/", jsonValidator(createContactGiftIdeaSchema), async (c)
   const user = c.get("user");
   const { contactId, description, occasion } = c.req.valid("json");
 
-  const access = await checkContactAccess(contactId, user.id);
-  if (!access) {
-    return c.json({ message: "Contact not found" }, 404);
-  }
-  const canWrite = access.user_id === user.id || access.permissions === "write";
-  if (!canWrite) {
-    return c.json({ message: "You don't have permission to add gift ideas for this contact" }, 403);
-  }
+  assertCanEdit(await getContact(user, contactId));
 
   const [created] = await query<ContactGiftIdeaRow>(
     `INSERT INTO contact_gift_ideas (contact_id, description, occasion)
@@ -91,23 +64,16 @@ contactGiftIdeas.post("/", jsonValidator(createContactGiftIdeaSchema), async (c)
 
 contactGiftIdeas.put("/:id", jsonValidator(updateContactGiftIdeaSchema), async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
+  const id = idParam(c);
   const updates = c.req.valid("json");
 
-  const access = await checkGiftIdeaAccess(id, user.id);
-  if (!access) {
-    return c.json({ message: "Gift idea not found" }, 404);
-  }
-  const canWrite = access.user_id === user.id || access.permissions === "write";
-  if (!canWrite) {
-    return c.json({ message: "You don't have permission to edit this gift idea" }, 403);
-  }
+  await getParent(user, id);
 
   if (Object.keys(updates).length === 0) {
-    return c.json({ message: "No valid fields to update" }, 400);
+    throw badRequest("nothing_to_update", "No valid fields to update");
   }
 
-  const { sql, values } = buildUpdateQuery("contact_gift_ideas", updates, {}, Number(id));
+  const { sql, values } = buildUpdateQuery("contact_gift_ideas", updates, {}, id);
   const [updated] = await query<ContactGiftIdeaRow>(sql, values);
 
   return c.json(toDto(updated));
@@ -115,16 +81,9 @@ contactGiftIdeas.put("/:id", jsonValidator(updateContactGiftIdeaSchema), async (
 
 contactGiftIdeas.delete("/:id", async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
+  const id = idParam(c);
 
-  const access = await checkGiftIdeaAccess(id, user.id);
-  if (!access) {
-    return c.json({ message: "Gift idea not found" }, 404);
-  }
-  const canWrite = access.user_id === user.id || access.permissions === "write";
-  if (!canWrite) {
-    return c.json({ message: "You don't have permission to delete this gift idea" }, 403);
-  }
+  await getParent(user, id);
 
   await query("DELETE FROM contact_gift_ideas WHERE id = $1", [id]);
   return c.json({ message: "Gift idea deleted successfully" });

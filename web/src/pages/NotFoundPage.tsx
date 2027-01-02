@@ -1,12 +1,12 @@
-import { Link } from "react-router-dom";
-import { Button } from "@/components/ui/button";
+import { useTranslation } from "react-i18next";
+import { ButtonLink } from "@/components/ButtonLink";
 
 export default function NotFoundPage() {
+  const { t } = useTranslation();
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-4 p-6 text-center">
-      <h1 className="text-4xl font-bold">404</h1>
-      <p className="text-muted-foreground">This page doesn't exist.</p>
-      <Button render={<Link to="/dashboard" />}>Back to dashboard</Button>
-    </div>
+    <main className="flex min-h-svh flex-col items-center justify-center gap-4 p-6 text-center">
+      <h1 className="text-2xl font-bold">{t("errors.not_found")}</h1>
+      <ButtonLink to="/dashboard">{t("nav.home")}</ButtonLink>
+    </main>
   );
 }

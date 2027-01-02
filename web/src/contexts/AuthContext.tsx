@@ -1,95 +1,43 @@
-import { createContext, useEffect, useReducer, type ReactNode } from "react";
-import { authApi, type LoginPayload, type RegisterPayload } from "@/lib/api/auth";
-import type { User } from "@/lib/types/user";
+import { createContext, useEffect, useState, type ReactNode } from "react";
+import { api, setSessionEndHandler } from "@/lib/api";
+import i18n from "@/lib/i18n";
+import type { User } from "@/lib/types";
 
-interface AuthState {
+export interface AuthContextValue {
   user: User | null;
   isLoading: boolean;
-  error: string | null;
-}
-
-type AuthAction =
-  | { type: "AUTH_START" }
-  | { type: "AUTH_SUCCESS"; user: User }
-  | { type: "AUTH_ERROR"; error: string }
-  | { type: "AUTH_LOGOUT" }
-  | { type: "CLEAR_ERROR" };
-
-function authReducer(state: AuthState, action: AuthAction): AuthState {
-  switch (action.type) {
-    case "AUTH_START":
-      return { ...state, isLoading: true, error: null };
-    case "AUTH_SUCCESS":
-      return { user: action.user, isLoading: false, error: null };
-    case "AUTH_ERROR":
-      return { user: null, isLoading: false, error: action.error };
-    case "AUTH_LOGOUT":
-      return { user: null, isLoading: false, error: null };
-    case "CLEAR_ERROR":
-      return { ...state, error: null };
-  }
-}
-
-export interface AuthContextValue extends AuthState {
-  login: (payload: LoginPayload) => Promise<boolean>;
-  register: (payload: RegisterPayload) => Promise<boolean>;
+  /** Nobody has an account yet, so the setup page comes first. */
+  setup: { needed: boolean; codeRequired: boolean } | null;
+  /** Called with what the server returns after signing in or changing one's own account. */
+  setUser: (user: User) => void;
   logout: () => Promise<void>;
-  clearError: () => void;
 }
 
 export const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(authReducer, {
-    user: null,
-    isLoading: true,
-    error: null,
-  });
+  const [user, storeUser] = useState<User | null>(null);
+  const [setup, setSetup] = useState<AuthContextValue["setup"]>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  function setUser(next: User) {
+    i18n.changeLanguage(next.language ?? next.workspace.language);
+    setSetup(null);
+    storeUser(next);
+  }
 
   useEffect(() => {
-    authApi.getCurrentUser().then((res) => {
-      if (res.data) {
-        dispatch({ type: "AUTH_SUCCESS", user: res.data.user });
-      } else {
-        dispatch({ type: "AUTH_LOGOUT" });
-      }
-    });
+    setSessionEndHandler(() => storeUser(null));
+    api.get<{ user: User }>("/auth/me").then(
+      (res) => setUser(res.user),
+      async () => setSetup(await api.get<AuthContextValue["setup"]>("/setup").catch(() => null)),
+    ).finally(() => setIsLoading(false));
   }, []);
 
-  async function login(payload: LoginPayload): Promise<boolean> {
-    dispatch({ type: "AUTH_START" });
-    const res = await authApi.login(payload);
-    if (res.data) {
-      dispatch({ type: "AUTH_SUCCESS", user: res.data.user });
-      return true;
-    }
-    dispatch({ type: "AUTH_ERROR", error: res.error ?? "Login failed" });
-    return false;
+  async function logout() {
+    await api.post("/auth/logout").catch(() => {});
+    storeUser(null);
   }
 
-  async function register(payload: RegisterPayload): Promise<boolean> {
-    dispatch({ type: "AUTH_START" });
-    const res = await authApi.register(payload);
-    if (res.data) {
-      dispatch({ type: "AUTH_SUCCESS", user: res.data.user });
-      return true;
-    }
-    dispatch({ type: "AUTH_ERROR", error: res.error ?? "Registration failed" });
-    return false;
-  }
-
-  async function logout(): Promise<void> {
-    await authApi.logout();
-    dispatch({ type: "AUTH_LOGOUT" });
-  }
-
-  function clearError(): void {
-    dispatch({ type: "CLEAR_ERROR" });
-  }
-
-  return (
-    <AuthContext.Provider value={{ ...state, login, register, logout, clearError }}>
-      {children}
-    </AuthContext.Provider>
-  );
+  return <AuthContext.Provider value={{ user, isLoading, setup, setUser, logout }}>{children}</AuthContext.Provider>;
 }

@@ -8,7 +8,8 @@ const COOKIE_NAME = "token";
 export function setAuthCookie(c: Context, token: string): void {
   setCookie(c, COOKIE_NAME, token, {
     httpOnly: true,
-    secure: env.isProduction,
+    // Browsers drop secure cookies on a plain http:// address, such as a server on the office network.
+    secure: env.isProduction && !env.appUrl?.startsWith("http://"),
     sameSite: "Strict",
     maxAge: expiresInToSeconds(env.jwtExpiresIn),
     path: "/",

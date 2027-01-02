@@ -1,39 +1,15 @@
 import { assertEquals, assertThrows } from "@std/assert";
-import app from "../src/app.ts";
-import { pool } from "../src/db/client.ts";
-import { decodeText, ImportFileError, parseContactsFile } from "../src/utils/importContacts.ts";
+import { pool, query } from "../src/db/client.ts";
+import { contactsFromTable, contactTable, decodeText, ImportFileError, parseContactsFile } from "../src/utils/importContacts.ts";
 import { resetDb } from "./_helpers/testDb.ts";
+import { client, createUser } from "./_helpers/users.ts";
 
-async function registerUser(email: string): Promise<string> {
-  const res = await app.request("/api/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password: "password123", firstName: "T", lastName: "U" }),
-  });
-  await res.body?.cancel();
-  return (res.headers.get("set-cookie") ?? "").split(";")[0];
-}
-
-function preview(cookie: string, text: string) {
+function file(content: string | Uint8Array, kind: string, extra: Record<string, string> = {}) {
   const form = new FormData();
-  form.set("file", new Blob([text]), "contacts.vcf");
-  return app.request("/api/contacts/import/preview", {
-    method: "POST",
-    headers: { Cookie: cookie },
-    body: form,
-  });
-}
-
-function post(path: string, cookie: string, body: unknown) {
-  return app.request(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: cookie },
-    body: JSON.stringify(body),
-  });
-}
-
-async function get(path: string, cookie: string) {
-  return await (await app.request(path, { headers: { Cookie: cookie } })).json();
+  form.set("file", new Blob([content as BlobPart]), "file");
+  form.set("kind", kind);
+  for (const [key, value] of Object.entries(extra)) form.set(key, value);
+  return form;
 }
 
 const card = (...lines: string[]) => ["BEGIN:VCARD", ...lines, "END:VCARD", ""].join("\r\n");
@@ -133,94 +109,173 @@ Deno.test("decode Windows-1252, reject unrelated files", () => {
   assertThrows(() => parseContactsFile(""), ImportFileError);
 });
 
-Deno.test("contact import endpoints", async (t) => {
-  await t.step("requires authentication", async () => {
+Deno.test("parse a French semicolon file", () => {
+  const table = contactTable.fromCsv(
+    "Nom;Prénom;Société;Fonction;Courriel;Téléphone portable;Date de naissance\nLefèvre;René;Brumeval;Gérant;rene@x.fr;06 12 34 56 78;15/01/1990\n",
+  )!;
+  const [{ line, contact }] = contactsFromTable(table);
+  assertEquals(line, 2);
+  assertEquals(
+    [contact!.firstName, contact!.lastName, contact!.organization, contact!.position, contact!.birthday],
+    ["René", "Lefèvre", "Brumeval", "Gérant", "1990-01-15"],
+  );
+});
+
+Deno.test("imports", async (t) => {
+  await t.step("require an account that can write", async () => {
     await resetDb();
-    assertEquals((await preview("", card("FN:A B"))).status, 401);
-    assertEquals((await post("/api/contacts/import", "", {})).status, 401);
+    assertEquals((await client().post("/imports/preview", file(card("FN:A B"), "contacts"))).status, 401);
+    const reader = await createUser("reader@example.com", "reader");
+    assertEquals((await reader.post("/imports/preview", file(card("FN:A B"), "contacts"))).status, 403);
   });
 
   await t.step("preview flags duplicates and saves nothing", async () => {
     await resetDb();
-    const cookie = await registerUser("owner@example.com");
-    const other = await registerUser("other@example.com");
-    await (await post("/api/contacts", cookie, { firstName: "Jane", lastName: "Doe", phone: "06 12 34 56 78" })).json();
-    await (await post("/api/contacts", other, { firstName: "Private", lastName: "Person" })).json();
-
-    const res = await preview(
-      cookie,
-      card("FN:J D", "TEL:+33612345678") + card("FN:jane doe") + card("FN:Private Person") +
-        card("FN:New One", "EMAIL:n@x.com") + card("FN:New Two", "EMAIL:N@x.com"),
+    const user = await createUser("owner@example.com");
+    const other = await createUser("other@example.com");
+    await user.post("/contacts", { firstName: "Jane", lastName: "Doe", phone: "06 12 34 56 78" });
+    await other.post("/contacts", { firstName: "Secret", lastName: "Friend", category: "personal" });
+    const { status, body } = await user.post(
+      "/imports/preview",
+      file(
+        card("FN:J D", "TEL:+33612345678") + card("FN:jane doe") + card("FN:Secret Friend") +
+          card("FN:New One", "EMAIL:n@x.com") + card("FN:New Two", "EMAIL:N@x.com"),
+        "contacts",
+      ),
     );
-    assertEquals(res.status, 200);
-    const body = await res.json();
-    assertEquals(body.contacts.map((c: { duplicate: string | null }) => c.duplicate), [
-      "Same phone as Jane Doe in your contacts",
-      "Same name as Jane Doe in your contacts",
-      null,
-      null,
-      "Same email as New One in this file",
-    ]);
-    assertEquals((await get("/api/contacts", cookie)).pagination.total, 1);
-
-    const bad = await preview(cookie, "hello");
-    assertEquals(bad.status, 400);
-    await bad.body?.cancel();
+    assertEquals(status, 200);
+    assertEquals(
+      body.rows.map((r: { duplicate: { reason: string; name: string } | null }) => r.duplicate && [r.duplicate.reason, r.duplicate.name]),
+      [["phone", "Jane Doe"], ["name", "Jane Doe"], null, null, ["email", "New One"]],
+    );
+    assertEquals((await user.get("/contacts")).body.pagination.total, 1);
+    assertEquals((await user.post("/imports/preview", file("hello", "contacts"))).body.code, "unreadable_file");
   });
 
-  await t.step("import links, creates and reuses organizations", async () => {
+  await t.step("columns can be matched by hand", async () => {
     await resetDb();
-    const cookie = await registerUser("owner@example.com");
-    const acme = await (await post("/api/organizations", cookie, { name: "Acme" })).json();
+    const user = await createUser("owner@example.com");
+    const text = "Interlocuteur;Joignable au\nZoé Martin;0612345678\n";
+    const { body } = await user.post(
+      "/imports/preview",
+      file(text, "contacts", { mapping: JSON.stringify(["fullName", "phone"]) }),
+    );
+    assertEquals(body.columns.map((c: { header: string }) => c.header), ["Interlocuteur", "Joignable au"]);
+    const { firstName, lastName, phone } = body.rows[0].values;
+    assertEquals([firstName, lastName, phone], ["Zoé", "Martin", "0612345678"]);
+  });
 
-    const res = await post("/api/contacts/import", cookie, {
+  await t.step("companies: reports bad values by line and keeps them in the notes", async () => {
+    await resetDb();
+    const user = await createUser("owner@example.com");
+    const { body } = await user.post(
+      "/imports/preview",
+      file(
+        "Raison sociale;SIRET;Courriel;Ville;Type\nBrumeval;123 456 789 00012;faux;Nantes;Client\n;;;Lyon;\n",
+        "organizations",
+      ),
+    );
+    assertEquals(body.rows.length, 1);
+    assertEquals(body.rows[0].values.siren, "123456789");
+    assertEquals(body.rows[0].values.type, "customer");
+    assertEquals(body.rows[0].issues, [{ field: "email", code: "invalid_email", value: "faux" }]);
+    assertEquals(body.rows[0].values.notes, "Courriel: faux");
+    assertEquals(body.unusable, [{ line: 3, issues: [{ field: "name", code: "missing_name" }] }]);
+
+    const saved = await user.post("/imports", { kind: "organizations", rows: [body.rows[0].values] });
+    assertEquals(saved.status, 201);
+    const { organizations } = (await user.get("/organizations")).body;
+    assertEquals([organizations[0].name, organizations[0].siren], ["Brumeval", "123456789"]);
+    const again = await user.post("/imports/preview", file("Nom;Siren\nAutre;123456789\n", "organizations"));
+    assertEquals(again.body.rows[0].duplicate.reason, "siren");
+  });
+
+  await t.step("import links, creates and reuses companies", async () => {
+    await resetDb();
+    const user = await createUser("owner@example.com");
+    const acme = (await user.post("/organizations", { name: "Acme" })).body;
+    const res = await user.post("/imports", {
+      kind: "contacts",
       category: "professional",
       createOrganizations: true,
-      contacts: [
+      rows: [
         { firstName: "A", lastName: "", organization: "ACME", tags: ["x", 'q"{,}', "x"], birthday: "1990-01-15" },
         { firstName: "B", lastName: "Bee", organization: "Newco" },
         { firstName: "C", lastName: "Cee", organization: "newco" },
       ],
     });
-    assertEquals(res.status, 201);
-    assertEquals(await res.json(), { imported: 3, organizationsCreated: 1 });
-
-    const { contacts } = await get("/api/contacts", cookie);
-    const byName = Object.fromEntries(contacts.map((c: { firstName: string }) => [c.firstName, c]));
-    assertEquals(byName.A.organizationId, acme.id);
-    assertEquals(byName.A.tags, ["x", 'q"{,}']);
-    assertEquals(byName.A.birthday, "1990-01-15");
-    assertEquals(byName.B.organizationName, "Newco");
-    assertEquals(byName.C.organizationId, byName.B.organizationId);
+    assertEquals([res.status, res.body.imported, res.body.organizationsCreated], [201, 3, 1]);
+    const { contacts } = (await user.get("/contacts")).body;
+    // deno-lint-ignore no-explicit-any
+    const byName: Record<string, any> = Object.fromEntries(contacts.map((c: { lastName: string }) => [c.lastName, c]));
+    assertEquals([byName.A.organizationId, byName.A.birthday], [acme.id, "1990-01-15"]);
+    assertEquals(byName.A.tags.toSorted(), ['q"{,}', "x"]);
+    assertEquals(byName.Bee.organizationName, "Newco");
+    assertEquals(byName.Cee.organizationId, byName.Bee.organizationId);
   });
 
-  await t.step("without creating organizations, keeps the company as a note", async () => {
+  await t.step("without creating companies, keeps the company as a note", async () => {
     await resetDb();
-    const cookie = await registerUser("owner@example.com");
-    const res = await post("/api/contacts/import", cookie, {
+    const user = await createUser("owner@example.com");
+    await user.post("/imports", {
+      kind: "contacts",
       category: "personal",
       createOrganizations: false,
-      contacts: [{ firstName: "A", lastName: "", organization: "Acme", notes: "hi" }],
+      rows: [{ firstName: "A", lastName: "", organization: "Acme", notes: "hi" }],
     });
-    assertEquals(await res.json(), { imported: 1, organizationsCreated: 0 });
-    const { contacts } = await get("/api/contacts?category=personal", cookie);
-    assertEquals(contacts[0].notes, "hi\nCompany: Acme");
-    assertEquals((await get("/api/organizations", cookie)).pagination.total, 0);
+    assertEquals((await user.get("/contacts?category=personal")).body.contacts[0].notes, "hi\nCompany: Acme");
+    assertEquals((await user.get("/organizations")).body.pagination.total, 0);
+  });
+
+  await t.step("undo removes untouched records and keeps the ones someone worked on", async () => {
+    await resetDb();
+    const user = await createUser("owner@example.com");
+    const other = await createUser("other@example.com");
+    const { batchId } = (await user.post("/imports", {
+      kind: "contacts",
+      category: "professional",
+      createOrganizations: true,
+      rows: [{ firstName: "A", lastName: "Aa", organization: "One" }, { firstName: "B", lastName: "Bb", organization: "Two" }],
+    })).body;
+    const [kept] = (await user.get("/contacts?search=Aa")).body.contacts;
+    await other.post("/activities", { type: "note", description: "Met", contactId: kept.id });
+    assertEquals((await other.post(`/imports/${batchId}/undo`)).status, 403);
+    assertEquals((await user.post(`/imports/${batchId}/undo`)).body, { removed: 2, kept: 2 });
+    assertEquals((await user.get("/contacts")).body.contacts.map((c: { id: number }) => c.id), [kept.id]);
+    assertEquals((await user.post(`/imports/${batchId}/undo`)).body.code, "already_undone");
+  });
+
+  await t.step("undo is refused after 7 days", async () => {
+    await resetDb();
+    const user = await createUser("owner@example.com");
+    const { batchId } = (await user.post("/imports", { kind: "organizations", rows: [{ name: "Old" }] })).body;
+    await query("UPDATE import_batches SET created_at = NOW() - INTERVAL '8 days'");
+    assertEquals((await user.post(`/imports/${batchId}/undo`)).body.code, "too_late");
+  });
+
+  await t.step("sample data comes and goes in one step", async () => {
+    await resetDb();
+    const admin = await createUser("admin@example.com", "admin");
+    assertEquals((await admin.post("/system/sample")).status, 201);
+    assertEquals((await admin.post("/system/sample")).body.code, "workspace_not_empty");
+    assertEquals((await admin.get("/organizations")).body.pagination.total, 5);
+    const [batch] = (await admin.get("/imports")).body;
+    assertEquals(batch.kind, "sample");
+    assertEquals((await admin.post(`/imports/${batch.id}/undo`)).status, 200);
+    for (const list of ["organizations", "contacts", "deals", "activities"]) {
+      assertEquals((await admin.get(`/${list}`)).body.pagination.total, 0, list);
+    }
   });
 
   await t.step("large imports page without repeats", async () => {
     await resetDb();
-    const cookie = await registerUser("owner@example.com");
-    const contacts = Array.from({ length: 2000 }, (_, i) => ({ firstName: `P${i}`, lastName: "" }));
-    const res = await post("/api/contacts/import", cookie, {
-      category: "professional",
-      createOrganizations: true,
-      contacts,
-    });
-    assertEquals((await res.json()).imported, 2000);
+    const user = await createUser("owner@example.com");
+    const rows = Array.from({ length: 2000 }, (_, i) => ({ firstName: `P${i}`, lastName: "" }));
+    const res = await user.post("/imports", { kind: "contacts", category: "professional", createOrganizations: true, rows });
+    assertEquals(res.body.imported, 2000);
     const ids = new Set<number>();
     for (let page = 1; page <= 20; page++) {
-      for (const c of (await get(`/api/contacts?limit=100&page=${page}`, cookie)).contacts) ids.add(c.id);
+      for (const c of (await user.get(`/contacts?limit=100&page=${page}`)).body.contacts) ids.add(c.id);
     }
     assertEquals(ids.size, 2000);
   });

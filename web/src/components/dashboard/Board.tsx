@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import {
   DndContext,
   DragOverlay,
@@ -44,16 +45,12 @@ export interface BoardColumn {
   label: string;
   detail?: string;
   items: BoardItem[];
+  /** Items the server left out, on top of `limit`. */
+  hiddenCount?: number;
   emptyText: string;
   moreTo: string;
   /** Accepts items dragged from other columns. */
   accepts?: boolean;
-}
-
-export interface BoardTile {
-  label: string;
-  to: string;
-  state?: unknown;
 }
 
 const DEFAULT_LIMIT = 5;
@@ -109,19 +106,18 @@ const KEYBOARD_CODES = {
 
 export function Board({
   columns,
-  tiles,
   linkCaption,
   limit = DEFAULT_LIMIT,
   onMove,
 }: {
   columns: BoardColumn[] | null;
-  tiles?: BoardTile[];
   linkCaption?: string;
   /** Items shown per column before a "more" link. */
   limit?: number;
   /** Called when an item is dropped on a different column. */
   onMove?: (itemId: string, columnId: string) => void;
 }) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const [connectors, setConnectors] = useState<Connector[]>([]);
 
@@ -187,11 +183,13 @@ export function Board({
   }
 
   const announcements: Announcements = {
-    onDragStart: ({ active }) => `Picked up ${findItem(active.id)?.title}.`,
-    onDragOver: ({ over }) => (over ? `Over ${findColumn(over.id)?.label}.` : "Not over a column."),
+    onDragStart: ({ active }) => t("board.pickedUp", { item: findItem(active.id)?.title }),
+    onDragOver: ({ over }) => (over ? t("board.over", { column: findColumn(over.id)?.label }) : t("board.notOver")),
     onDragEnd: ({ active, over }) =>
-      over ? `Dropped ${findItem(active.id)?.title} in ${findColumn(over.id)?.label}.` : "Dropped, nothing changed.",
-    onDragCancel: () => "Move cancelled.",
+      over
+        ? t("board.dropped", { item: findItem(active.id)?.title, column: findColumn(over.id)?.label })
+        : t("board.nothingChanged"),
+    onDragCancel: () => t("board.cancelled"),
   };
 
   return (
@@ -203,9 +201,7 @@ export function Board({
       onDragCancel={() => setDraggingId(null)}
       accessibility={{
         announcements,
-        screenReaderInstructions: {
-          draggable: "Press Space to pick up, use the left and right arrow keys to change column, then Space to drop.",
-        },
+        screenReaderInstructions: { draggable: t("board.instructions") },
       }}
     >
       <div className="-mx-1 overflow-x-auto px-1 pb-1">
@@ -215,7 +211,6 @@ export function Board({
             : Array.from({ length: 4 }).map((_, i) => (
                 <Skeleton key={i} className="bg-tile h-80 w-56 flex-1 xl:w-44 rounded-[2rem]" />
               ))}
-          {tiles && <Tiles tiles={tiles} />}
           <svg aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible">
             {connectors.map((c) => (
               <g key={c.key} className={c.alert ? "text-alert" : "text-info"}>
@@ -294,7 +289,8 @@ function Item({ item, canMove }: { item: BoardItem; canMove: boolean }) {
 }
 
 function Column({ column, limit, canMove }: { column: BoardColumn; limit: number; canMove: boolean }) {
-  const hidden = column.items.length - limit;
+  const { t } = useTranslation();
+  const hidden = Math.max(column.items.length - limit, 0) + (column.hiddenCount ?? 0);
   const { setNodeRef, isOver } = useDroppable({ id: column.id, disabled: !canMove || !column.accepts });
   return (
     <div className="flex w-56 flex-1 flex-col xl:w-44">
@@ -315,38 +311,13 @@ function Column({ column, limit, canMove }: { column: BoardColumn; limit: number
         ))}
         {hidden > 0 && (
           <Link to={column.moreTo} className="text-muted-foreground hover:text-foreground mt-auto py-1 text-center text-xs">
-            {hidden} more
+            {t("common.more", { count: hidden })}
           </Link>
         )}
       </div>
       <ColumnLabel>
         <span className="font-medium">{column.label}</span>
         {column.detail && <span className="text-muted-foreground"> · {column.detail}</span>}
-      </ColumnLabel>
-    </div>
-  );
-}
-
-function Tiles({ tiles }: { tiles: BoardTile[] }) {
-  return (
-    <div className="flex w-56 shrink-0 flex-col">
-      <div className="border-tile grid flex-1 grid-cols-2 gap-1.5 rounded-[2rem] border p-1.5">
-        {tiles.map((tile, i) => (
-          <Link
-            key={tile.label}
-            to={tile.to}
-            state={tile.state}
-            className={cn(
-              "focus-visible:ring-ring/50 flex min-h-24 items-center rounded-3xl p-3.5 text-sm leading-tight transition-colors outline-none focus-visible:ring-3",
-              i === 0 ? "bg-primary text-primary-foreground hover:bg-primary/85" : "bg-tile hover:bg-accent",
-            )}
-          >
-            {tile.label}
-          </Link>
-        ))}
-      </div>
-      <ColumnLabel>
-        <span className="font-medium">Shortcuts</span>
       </ColumnLabel>
     </div>
   );

@@ -1,34 +1,28 @@
-# Secrets come from .env, which ./init-env.sh creates with random values.
+# The values below come from .env, which install.sh or init-env.sh creates.
 services:
-  # PostgreSQL Database
   db:
     image: postgres:15-alpine
-    container_name: omw-crm-db
     restart: unless-stopped
     environment:
       POSTGRES_DB: omw_crm
       POSTGRES_USER: postgres
-      # Only read when the database is first created. See "Upgrading" in DOCKER.md.
+      # Only read when the database is first created.
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Run ./init-env.sh to create .env}
-    # No published port: only the app container can reach the database.
+    # No published port: only the other containers here can reach the database.
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./init-scripts:/docker-entrypoint-initdb.d
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d omw_crm"]
-      interval: 10s
+      # Over TCP, which only answers once the first start has finished.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres", "-d", "omw_crm"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 12
 
-  # Unified app: Hono API + built React/shadcn frontend, one process, one port.
   app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: omw-crm-app
+    image: ${OMW_IMAGE:-ghcr.io/duckiduc/omw-crm}:${OMW_VERSION:?Add OMW_VERSION to .env, see docs/installation.md}
     restart: unless-stopped
     ports:
-      - "3002:3002"
+      - "${BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-3002}:3002"
     environment:
       ENVIRONMENT: production
       PORT: 3002
@@ -36,29 +30,56 @@ services:
       DB_PORT: 5432
       DB_NAME: omw_crm
       DB_USER: postgres
-      DB_PASSWORD: ${DB_PASSWORD:?Run ./init-env.sh to create .env}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
       JWT_SECRET: ${JWT_SECRET:?Run ./init-env.sh to create .env}
-      JWT_EXPIRES_IN: 7d
-      # Only used by `seed:admin` to create the first administrator.
-      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-}
+      SETUP_CODE: ${SETUP_CODE:-}
+      APP_URL: ${APP_URL:-}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      BACKUPS_DIR: /backups
     volumes:
       - uploads_data:/workspace/api/uploads
+      # Only to show the date of the last backup.
+      - ${BACKUPS_DIR:-./backups}:/backups:ro
     depends_on:
       db:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "deno", "eval", "try { const r = await fetch('http://localhost:3002/health'); Deno.exit(r.ok ? 0 : 1); } catch { Deno.exit(1); }"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+
+  # Every day: the database and the uploaded files, in one file.
+  backup:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    init: true
+    command: ["sh", "/scripts/backup.sh", "daily"]
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${DB_PASSWORD}
+      PGDATABASE: omw_crm
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./docker:/scripts:ro
+      - uploads_data:/data/uploads
+      - ${BACKUPS_DIR:-./backups}:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Gets and renews the HTTPS certificate. Only runs when .env names a domain.
+  proxy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    command: ["caddy", "reverse-proxy", "--from", "${DOMAIN:-localhost}", "--to", "app:3002"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+    depends_on:
+      - app
 
 volumes:
   postgres_data:
-    driver: local
-  # Contact photos. Without a volume they are lost when the container is replaced.
   uploads_data:
-    driver: local
-
-networks:
-  default:
-    name: omw-crm-network
+  caddy_data:

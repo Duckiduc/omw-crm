@@ -4,6 +4,8 @@ import { authenticateToken } from "../middleware/auth.ts";
 import { jsonValidator } from "../utils/validate.ts";
 import { createContactRelationshipSchema } from "../schemas/contactRelationships.schema.ts";
 import type { AppVariables } from "../types/hono.ts";
+import { assertCanEdit, getContact } from "../utils/access.ts";
+import { badRequest, idParam, notFound } from "../utils/errors.ts";
 import type { ContactRelationshipRow } from "../types/db.ts";
 
 const contactRelationships = new Hono<{ Variables: AppVariables }>();
@@ -28,21 +30,9 @@ function toDto(row: ContactRelationshipWithNames) {
   };
 }
 
-async function isOwnContact(contactId: number | string, userId: number): Promise<boolean> {
-  const rows = await query<{ id: number }>(
-    "SELECT id FROM contacts WHERE id = $1 AND user_id = $2",
-    [contactId, userId],
-  );
-  return rows.length > 0;
-}
-
 contactRelationships.get("/contact/:contactId", async (c) => {
   const user = c.get("user");
-  const contactId = c.req.param("contactId");
-
-  if (!(await isOwnContact(contactId, user.id))) {
-    return c.json({ message: "Contact not found" }, 404);
-  }
+  const contactId = (await getContact(user, idParam(c, "contactId"))).id;
 
   const rows = await query<ContactRelationshipWithNames>(
     `SELECT r.*,
@@ -64,11 +54,9 @@ contactRelationships.post("/", jsonValidator(createContactRelationshipSchema), a
   const { contactId, relatedContactId, label } = c.req.valid("json");
 
   if (contactId === relatedContactId) {
-    return c.json({ message: "A contact cannot be related to itself" }, 400);
+    throw badRequest("same_contact", "A contact cannot be related to itself");
   }
-  if (!(await isOwnContact(contactId, user.id)) || !(await isOwnContact(relatedContactId, user.id))) {
-    return c.json({ message: "Contact not found" }, 404);
-  }
+  for (const id of [contactId, relatedContactId]) assertCanEdit(await getContact(user, id));
 
   const [created] = await query<ContactRelationshipWithNames>(
     `WITH inserted AS (
@@ -90,19 +78,11 @@ contactRelationships.post("/", jsonValidator(createContactRelationshipSchema), a
 
 contactRelationships.delete("/:id", async (c) => {
   const user = c.get("user");
-  const id = c.req.param("id");
-
-  const rows = await query<{ id: number }>(
-    `DELETE FROM contact_relationships r
-     USING contacts c
-     WHERE r.id = $1 AND c.id = r.contact_id AND c.user_id = $2
-     RETURNING r.id`,
-    [id, user.id],
-  );
-
-  if (rows.length === 0) {
-    return c.json({ message: "Relationship not found" }, 404);
-  }
+  const id = idParam(c);
+  const [row] = await query<{ contact_id: number }>("SELECT contact_id FROM contact_relationships WHERE id = $1", [id]);
+  if (!row) throw notFound("Relationship");
+  assertCanEdit(await getContact(user, row.contact_id));
+  await query("DELETE FROM contact_relationships WHERE id = $1", [id]);
   return c.json({ message: "Relationship deleted successfully" });
 });
 

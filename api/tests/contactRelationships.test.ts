@@ -2,20 +2,7 @@ import { assertEquals } from "@std/assert";
 import app from "../src/app.ts";
 import { pool } from "../src/db/client.ts";
 import { resetDb } from "./_helpers/testDb.ts";
-
-function extractCookie(response: Response): string {
-  return (response.headers.get("set-cookie") ?? "").split(";")[0];
-}
-
-async function registerUser(email: string) {
-  const res = await app.request("/api/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password: "password123", firstName: "T", lastName: "U" }),
-  });
-  const body = await res.json();
-  return { cookie: extractCookie(res), userId: body.user.id as number };
-}
+import { createUser } from "./_helpers/users.ts";
 
 async function createContact(cookie: string, firstName: string) {
   const res = await app.request("/api/contacts", {
@@ -35,7 +22,7 @@ Deno.test("contact relationships", async (t) => {
 
   await t.step("create shows on both contacts' detail; delete removes it", async () => {
     await resetDb();
-    const owner = await registerUser("owner@example.com");
+    const owner = await createUser("owner@example.com");
     const alice = await createContact(owner.cookie, "Alice");
     const bob = await createContact(owner.cookie, "Bob");
 
@@ -77,8 +64,8 @@ Deno.test("contact relationships", async (t) => {
 
   await t.step("rejects self-relationship and contacts not owned by the user", async () => {
     await resetDb();
-    const owner = await registerUser("owner@example.com");
-    const other = await registerUser("other@example.com");
+    const owner = await createUser("owner@example.com");
+    const other = await createUser("other@example.com");
     const alice = await createContact(owner.cookie, "Alice");
     const bob = await createContact(owner.cookie, "Bob");
     const strangersContact = await createContact(other.cookie, "Carol");

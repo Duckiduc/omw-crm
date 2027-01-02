@@ -1,319 +1,178 @@
 import { assertEquals, assertExists } from "@std/assert";
-import app from "../src/app.ts";
-import { pool } from "../src/db/client.ts";
+import { pool, query } from "../src/db/client.ts";
 import { resetDb } from "./_helpers/testDb.ts";
-
-function extractCookie(response: Response): string {
-  return (response.headers.get("set-cookie") ?? "").split(";")[0];
-}
-
-async function registerUser(email: string) {
-  const res = await app.request("/api/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password: "password123", firstName: "T", lastName: "U" }),
-  });
-  const body = await res.json();
-  return { cookie: extractCookie(res), userId: body.user.id as number };
-}
-
-async function createContact(cookie: string, overrides: Record<string, unknown> = {}) {
-  return await app.request("/api/contacts", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: cookie },
-    body: JSON.stringify({ firstName: "Jane", lastName: "Doe", ...overrides }),
-  });
-}
+import { client, createUser } from "./_helpers/users.ts";
 
 Deno.test("contacts", async (t) => {
-  await t.step("requires authentication", async () => {
+  await t.step("create, list and read", async () => {
     await resetDb();
-    const res = await app.request("/api/contacts");
-    assertEquals(res.status, 401);
+    assertEquals((await client().get("/contacts")).status, 401);
+    const user = await createUser("a@x.fr");
+    const created = await user.post("/contacts", { firstName: "Jane", lastName: "Doe", email: "Jane@X.fr", tags: ["vip", "vip", " ", "lead"], status: "hot" });
+    assertEquals([created.status, created.body.tags.toSorted(), created.body.email], [201, ["lead", "vip"], "jane@x.fr"]);
+    await user.post("/contacts", { firstName: "Bob", lastName: "Baker", phone: "0612345678", tags: ["lead"] });
+    assertEquals((await user.get("/contacts?search=jane")).body.pagination.total, 1);
+    assertEquals((await user.get("/contacts?status=hot")).body.pagination.total, 1);
+    assertEquals((await user.get("/contacts?tags=lead")).body.pagination.total, 2);
+    assertEquals((await user.get("/contacts/tags/all")).body.tags, ["lead", "vip"]);
   });
 
-  await t.step("create + list + get by id", async () => {
+  await t.step("needs a last name and a way to reach or place the person", async () => {
     await resetDb();
-    const { cookie } = await registerUser("owner@example.com");
-
-    const createRes = await createContact(cookie, {
-      email: "jane@example.com",
-      tags: ["vip", "vip", " ", "lead"],
-      status: "hot",
-    });
-    assertEquals(createRes.status, 201);
-    const created = await createRes.json();
-    assertEquals(created.tags.sort(), ["lead", "vip"]);
-    assertEquals(created.status, "hot");
-
-    const listRes = await app.request("/api/contacts", { headers: { Cookie: cookie } });
-    const list = await listRes.json();
-    assertEquals(list.pagination.total, 1);
-    assertEquals(list.contacts[0].firstName, "Jane");
-    assertEquals(list.contacts[0].isSharedWithMe, false);
-
-    const getRes = await app.request(`/api/contacts/${created.id}`, { headers: { Cookie: cookie } });
-    assertEquals(getRes.status, 200);
-    const fetched = await getRes.json();
-    assertEquals(fetched.email, "jane@example.com");
+    const user = await createUser("a@x.fr");
+    assertEquals((await user.post("/contacts", { firstName: "A", email: "a@a.fr" })).body.code, "last_name_required");
+    assertEquals((await user.post("/contacts", { lastName: "A" })).body.code, "contact_detail_required");
+    assertEquals((await user.post("/contacts", { lastName: "A", organizationId: 999 })).body.code, "invalid_link");
+    assertEquals((await user.post("/contacts", { firstName: "Maman", category: "personal" })).status, 201);
   });
 
-  await t.step("rejects invalid organizationId on create", async () => {
+  await t.step("history stays with the former company when someone moves", async () => {
     await resetDb();
-    const { cookie } = await registerUser("owner@example.com");
-    const res = await createContact(cookie, { organizationId: 999 });
-    assertEquals(res.status, 400);
+    const user = await createUser("a@x.fr");
+    const [one, two] = [(await user.post("/organizations", { name: "One" })).body, (await user.post("/organizations", { name: "Two" })).body];
+    const contact = (await user.post("/contacts", { lastName: "Doe", position: "Buyer", organizationId: one.id })).body;
+    await user.post("/activities", { type: "call", subject: "Before", completed: true, contactId: contact.id });
+    await user.put(`/contacts/${contact.id}`, { organizationId: two.id, position: "Director" });
+    await user.post("/activities", { type: "call", subject: "After", completed: true, contactId: contact.id });
+    const titles = async (query: string) =>
+      (await user.get(`/history?${query}`)).body.entries.map((e: { title: string }) => e.title);
+    assertEquals(await titles(`organizationId=${one.id}`), ["Before"]);
+    assertEquals(await titles(`organizationId=${two.id}`), ["After"]);
+    assertEquals(await titles(`contactId=${contact.id}`), ["After", "Before"]);
+    const { jobs } = (await user.get(`/contacts/${contact.id}`)).body;
+    assertEquals(jobs.map((j: { organizationName: string; position: string }) => [j.organizationName, j.position]), [["Two", "Director"], ["One", "Buyer"]]);
+    const people = (await user.get(`/organizations/${one.id}`)).body.contacts;
+    assertEquals([people[0].former, people[0].position], [true, "Buyer"]);
   });
 
-  await t.step("search and status filters narrow results", async () => {
+  await t.step("empty values clear fields", async () => {
     await resetDb();
-    const { cookie } = await registerUser("owner@example.com");
-    await createContact(cookie, { firstName: "Alice", lastName: "Anderson", status: "hot" });
-    await createContact(cookie, { firstName: "Bob", lastName: "Baker", status: "cold" });
-
-    const searchRes = await app.request("/api/contacts?search=Alice", { headers: { Cookie: cookie } });
-    const searchBody = await searchRes.json();
-    assertEquals(searchBody.pagination.total, 1);
-    assertEquals(searchBody.contacts[0].firstName, "Alice");
-
-    const statusRes = await app.request("/api/contacts?status=cold", { headers: { Cookie: cookie } });
-    const statusBody = await statusRes.json();
-    assertEquals(statusBody.pagination.total, 1);
-    assertEquals(statusBody.contacts[0].firstName, "Bob");
+    const user = await createUser("a@x.fr");
+    const org = (await user.post("/organizations", { name: "Acme" })).body;
+    const contact = (await user.post("/contacts", { lastName: "Doe", organizationId: org.id, birthday: "1990-01-15" })).body;
+    assertEquals(contact.birthday, "1990-01-15");
+    const cleared = (await user.put(`/contacts/${contact.id}`, { birthday: "", organizationId: null })).body;
+    assertEquals([cleared.birthday, cleared.organizationId], [null, null]);
+    assertEquals((await user.put(`/contacts/${contact.id}`, { lastName: "" })).status, 400);
+    assertEquals((await user.put(`/contacts/${contact.id}`, {})).body.code, "nothing_to_update");
   });
 
-  await t.step("owner can update; other users cannot see or edit", async () => {
+  await t.step("warns about duplicates by email, phone and name at the same company", async () => {
     await resetDb();
-    const { cookie: ownerCookie } = await registerUser("owner@example.com");
-    const { cookie: otherCookie } = await registerUser("other@example.com");
-    const created = await (await createContact(ownerCookie)).json();
-
-    const updateRes = await app.request(`/api/contacts/${created.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", Cookie: ownerCookie },
-      body: JSON.stringify({ status: "warm" }),
-    });
-    assertEquals(updateRes.status, 200);
-    const updated = await updateRes.json();
-    assertEquals(updated.status, "warm");
-
-    const otherGetRes = await app.request(`/api/contacts/${created.id}`, { headers: { Cookie: otherCookie } });
-    assertEquals(otherGetRes.status, 404);
-
-    const otherUpdateRes = await app.request(`/api/contacts/${created.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", Cookie: otherCookie },
-      body: JSON.stringify({ status: "cold" }),
-    });
-    assertEquals(otherUpdateRes.status, 404);
+    const user = await createUser("a@x.fr");
+    const org = (await user.post("/organizations", { name: "Acme" })).body;
+    await user.post("/contacts", { firstName: "Zoé", lastName: "Martin", email: "zoe@x.fr", phone: "06 12 34 56 78", organizationId: org.id });
+    const reason = async (body: Record<string, unknown>) => {
+      const res = await user.post("/contacts", body);
+      return res.status === 409 ? res.body.details.duplicates[0].reason : res.status;
+    };
+    assertEquals(await reason({ lastName: "X", email: "ZOE@x.fr" }), "email");
+    assertEquals(await reason({ lastName: "X", phone: "+33612345678" }), "phone");
+    assertEquals(await reason({ firstName: "Zoe", lastName: "Martins", organizationId: org.id }), "name");
+    assertEquals(await reason({ firstName: "Zoé", lastName: "Martin", email: "other@x.fr" }), 201);
   });
 
-  await t.step("shared contact: read permission blocks writes, write permission allows", async () => {
+  await t.step("personal contacts: keeping in touch", async () => {
     await resetDb();
-    const { cookie: ownerCookie, userId: ownerId } = await registerUser("owner@example.com");
-    const { cookie: sharedCookie, userId: sharedId } = await registerUser("shared@example.com");
-    const created = await (await createContact(ownerCookie)).json();
+    const user = await createUser("a@x.fr");
+    const other = await createUser("b@x.fr");
+    const never = (await user.post("/contacts", { firstName: "Never", category: "personal", checkInFrequencyDays: 30 })).body;
+    const recent = (await user.post("/contacts", { firstName: "Recent", category: "personal", checkInFrequencyDays: 30 })).body;
+    await user.post("/contacts", { firstName: "NoCadence", category: "personal" });
+    assertEquals((await other.patch(`/contacts/${recent.id}/log-contact`)).status, 404);
+    assertExists((await user.patch(`/contacts/${recent.id}/log-contact`)).body.lastContactedAt);
+    assertEquals((await user.get("/contacts/overdue-check-ins")).body.map((c: { id: number }) => c.id), [never.id]);
+  });
+});
 
-    const conn = await pool.connect();
-    await conn.queryArray(
-      `INSERT INTO shares (item_type, item_id, shared_by_user_id, shared_with_user_id, permissions)
-       VALUES ('contact', $1, $2, $3, 'read')`,
-      [created.id, ownerId, sharedId],
-    );
-    conn.release();
-
-    const readRes = await app.request(`/api/contacts/${created.id}`, { headers: { Cookie: sharedCookie } });
-    assertEquals(readRes.status, 200);
-
-    const writeAttemptRes = await app.request(`/api/contacts/${created.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", Cookie: sharedCookie },
-      body: JSON.stringify({ status: "warm" }),
-    });
-    assertEquals(writeAttemptRes.status, 403);
-
-    const conn2 = await pool.connect();
-    await conn2.queryArray(
-      `UPDATE shares SET permissions = 'write' WHERE item_id = $1`,
-      [created.id],
-    );
-    conn2.release();
-
-    const writeRes = await app.request(`/api/contacts/${created.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", Cookie: sharedCookie },
-      body: JSON.stringify({ status: "warm" }),
-    });
-    assertEquals(writeRes.status, 200);
-
-    const deleteRes = await app.request(`/api/contacts/${created.id}`, {
-      method: "DELETE",
-      headers: { Cookie: sharedCookie },
-    });
-    assertEquals(deleteRes.status, 404);
+Deno.test("prospecting rules", async (t) => {
+  await t.step("professionals can be contacted until they object", async () => {
+    await resetDb();
+    const manager = await createUser("m@x.fr", "manager");
+    const member = await createUser("a@x.fr");
+    const pro = (await manager.post("/contacts", { lastName: "Pro", email: "pro@x.fr", phone: "0612345678" })).body;
+    assertEquals([pro.emailPermission, pro.phonePermission], ["allowed", "allowed"]);
+    // Anyone who hears it can record an objection, even on a colleague's contact.
+    const after = await member.post(`/contacts/${pro.id}/permissions`, { channel: "email", status: "objected" });
+    assertEquals([after.status, after.body.emailPermission, after.body.phonePermission], [201, "objected", "allowed"]);
+    assertEquals((await member.post(`/contacts/${pro.id}/permissions`, { channel: "email", status: "consented" })).status, 403);
+    const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+    assertEquals(decode((await manager.get("/contacts/export?reachableBy=email")).body).includes("pro@x.fr"), false);
+    assertEquals(decode((await manager.get("/contacts/export?reachableBy=phone")).body).includes("612345678"), true);
+    assertEquals((await manager.get("/contacts/export")).status, 400);
+    assertEquals((await member.get("/contacts/export?reachableBy=phone")).status, 403);
   });
 
-  await t.step("delete: only owner can delete", async () => {
+  await t.step("consumers must agree, for a year at most by phone", async () => {
     await resetDb();
-    const { cookie } = await registerUser("owner@example.com");
-    const created = await (await createContact(cookie)).json();
-
-    const deleteRes = await app.request(`/api/contacts/${created.id}`, {
-      method: "DELETE",
-      headers: { Cookie: cookie },
-    });
-    assertEquals(deleteRes.status, 200);
-
-    const getRes = await app.request(`/api/contacts/${created.id}`, { headers: { Cookie: cookie } });
-    assertEquals(getRes.status, 404);
+    const user = await createUser("m@x.fr", "manager");
+    const person = (await user.post("/contacts", { lastName: "Part", phone: "0612345678", email: "p@x.fr", audience: "consumer" })).body;
+    assertEquals([person.emailPermission, person.phonePermission], ["missing", "missing"]);
+    const today = new Date().toISOString().slice(0, 10);
+    await user.post(`/contacts/${person.id}/permissions`, { channel: "phone", status: "consented", source: "Salon", expiresOn: "2099-01-01" });
+    const { permissions, phonePermission } = (await user.get(`/contacts/${person.id}`)).body;
+    const limit = new Date(today);
+    limit.setUTCFullYear(limit.getUTCFullYear() + 1);
+    assertEquals([phonePermission, permissions[0].expiresOn], ["consented", limit.toISOString().slice(0, 10)]);
+    await query("UPDATE contact_permissions SET expires_on = CURRENT_DATE - 1");
+    assertEquals((await user.get(`/contacts/${person.id}`)).body.phonePermission, "expired");
+    assertEquals((await user.post(`/contacts/${person.id}/permissions`, { channel: "phone", status: "consented", decidedOn: "2099-01-01" })).body.code, "date_in_future");
   });
 
-  await t.step("tags/all returns distinct sorted tags for the user only", async () => {
+  await t.step("an objection survives erasure and comes back with an import", async () => {
     await resetDb();
-    const { cookie } = await registerUser("owner@example.com");
-    await createContact(cookie, { firstName: "A", tags: ["zeta", "alpha"] });
-    await createContact(cookie, { firstName: "B", tags: ["alpha", "beta"] });
-
-    const res = await app.request("/api/contacts/tags/all", { headers: { Cookie: cookie } });
-    const body = await res.json();
-    assertEquals(body.tags, ["alpha", "beta", "zeta"]);
+    const admin = await createUser("admin@x.fr", "admin");
+    const person = (await admin.post("/contacts", { lastName: "Non", email: "non@x.fr", phone: "06 12 34 56 78" })).body;
+    await admin.post(`/contacts/${person.id}/permissions`, { channel: "email", status: "objected" });
+    await admin.post(`/contacts/${person.id}/permissions`, { channel: "phone", status: "objected" });
+    await admin.post("/activities", { type: "call", subject: "Parlé à Non", completed: true, contactId: person.id });
+    const data = (await admin.get(`/contacts/${person.id}/personal-data`)).body;
+    assertEquals([data.person.email, data.activities.length, data.permissions.length], ["non@x.fr", 1, 2]);
+    assertEquals((await admin.post(`/contacts/${person.id}/erase`, { mode: "delete" })).status, 200);
+    const log = JSON.stringify((await admin.get("/admin/audit?limit=100")).body.entries);
+    assertEquals(/non@x|"Non"|Parlé/.test(log), false, log);
+    const res = await admin.post("/imports", {
+      kind: "contacts", category: "professional", createOrganizations: false,
+      rows: [{ firstName: "", lastName: "Non", email: "NON@x.fr", phone: "+33612345678" }],
+    });
+    assertEquals(res.body.objections, 2);
+    const [back] = (await admin.get("/contacts")).body.contacts;
+    assertEquals([back.emailPermission, back.phonePermission], ["objected", "objected"]);
   });
 
-  await t.step("category filter narrows results and defaults to professional", async () => {
+  await t.step("anonymising keeps dates but no text", async () => {
     await resetDb();
-    const { cookie } = await registerUser("owner@example.com");
-    await createContact(cookie, { firstName: "Alice" });
-    await createContact(cookie, {
-      firstName: "Mom",
-      category: "personal",
-      relationship: "family",
-      birthday: "1970-05-02",
-      howWeMet: "Born into it",
-    });
-
-    const professionalRes = await app.request("/api/contacts?category=professional", {
-      headers: { Cookie: cookie },
-    });
-    const professionalBody = await professionalRes.json();
-    assertEquals(professionalBody.pagination.total, 1);
-    assertEquals(professionalBody.contacts[0].firstName, "Alice");
-    assertEquals(professionalBody.contacts[0].category, "professional");
-
-    const personalRes = await app.request("/api/contacts?category=personal", {
-      headers: { Cookie: cookie },
-    });
-    const personalBody = await personalRes.json();
-    assertEquals(personalBody.pagination.total, 1);
-    assertEquals(personalBody.contacts[0].firstName, "Mom");
-    assertEquals(personalBody.contacts[0].relationship, "family");
-    assertEquals(personalBody.contacts[0].birthday, "1970-05-02");
-    assertEquals(personalBody.contacts[0].howWeMet, "Born into it");
+    const admin = await createUser("admin@x.fr", "admin");
+    const person = (await admin.post("/contacts", { firstName: "Zoé", lastName: "Martin", email: "z@x.fr", notes: "secret", birthday: "1990-01-01" })).body;
+    await admin.post("/activities", { type: "call", subject: "secret", completed: true, contactId: person.id });
+    await admin.post(`/contacts/${person.id}/erase`, { mode: "anonymise" });
+    const after = (await admin.get(`/contacts/${person.id}`)).body;
+    assertEquals([after.firstName, after.lastName, after.email, after.notes, after.birthday], ["", "Erased person", null, null, null]);
+    const [activity] = (await admin.get("/activities")).body.activities;
+    assertEquals([activity.type, activity.subject, activity.completed], ["call", "", true]);
   });
 
-  await t.step("update: birthday can be set then cleared", async () => {
+  await t.step("the retention list counts exchanges that came from the person", async () => {
     await resetDb();
-    const { cookie } = await registerUser("owner@example.com");
-    const created = await (await createContact(cookie, {
-      category: "personal",
-      relationship: "friend",
-      birthday: "1990-01-15",
-    })).json();
-    assertEquals(created.birthday, "1990-01-15");
-
-    const clearRes = await app.request(`/api/contacts/${created.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({ birthday: "" }),
-    });
-    assertEquals(clearRes.status, 200);
-    const cleared = await clearRes.json();
-    assertEquals(cleared.birthday, null);
+    const admin = await createUser("admin@x.fr", "admin");
+    const add = async (name: string, organizationId?: number) =>
+      (await admin.post("/contacts", { lastName: name, email: `${name}@x.fr`, organizationId, allowDuplicate: true })).body.id as number;
+    const customer = (await admin.post("/organizations", { name: "Client", type: "customer" })).body.id;
+    const silent = await add("silent");
+    const wrote = await add("wrote");
+    const called = await add("called");
+    const client = await add("client", customer);
+    const dealing = await add("dealing");
+    await admin.post("/deals", { title: "x", contactId: dealing });
+    await query("UPDATE contacts SET created_at = NOW() - INTERVAL '4 years'");
+    await add("recent");
+    await admin.post("/activities", { type: "email", subject: "x", completed: true, direction: "in", contactId: wrote });
+    await admin.post("/activities", { type: "call", subject: "x", completed: true, direction: "out", contactId: called });
+    const due = (await admin.get("/privacy/retention")).body;
+    assertEquals(due.people.map((p: { id: number }) => p.id).toSorted(), [silent, called].toSorted());
+    assertEquals((await admin.post("/privacy/retention", { ids: [client], mode: "delete" })).body.code, "list_changed");
+    assertEquals((await admin.post("/privacy/retention", { ids: [silent], mode: "delete" })).body.erased, 1);
+    assertEquals((await admin.get("/privacy/retention")).body.total, 1);
   });
-
-  await t.step("log-contact sets last_contacted_at; permission enforced", async () => {
-    await resetDb();
-    const owner = await registerUser("owner@example.com");
-    const other = await registerUser("other@example.com");
-    const created = await (await createContact(owner.cookie, { category: "personal" })).json();
-    assertEquals(created.lastContactedAt, null);
-
-    const otherRes = await app.request(`/api/contacts/${created.id}/log-contact`, {
-      method: "PATCH",
-      headers: { Cookie: other.cookie },
-    });
-    assertEquals(otherRes.status, 404);
-
-    const res = await app.request(`/api/contacts/${created.id}/log-contact`, {
-      method: "PATCH",
-      headers: { Cookie: owner.cookie },
-    });
-    assertEquals(res.status, 200);
-    const updated = await res.json();
-    assertExists(updated.lastContactedAt);
-  });
-
-  await t.step("overdue-check-ins: never-contacted overdue, recently-contacted not, no-cadence excluded", async () => {
-    await resetDb();
-    const { cookie } = await registerUser("owner@example.com");
-
-    const neverContacted = await (await createContact(cookie, {
-      firstName: "Never",
-      category: "personal",
-      checkInFrequencyDays: 30,
-    })).json();
-
-    const recentlyContacted = await (await createContact(cookie, {
-      firstName: "Recent",
-      category: "personal",
-      checkInFrequencyDays: 30,
-    })).json();
-    await app.request(`/api/contacts/${recentlyContacted.id}/log-contact`, {
-      method: "PATCH",
-      headers: { Cookie: cookie },
-    });
-
-    await createContact(cookie, { firstName: "NoCadence", category: "personal" });
-
-    const res = await app.request("/api/contacts/overdue-check-ins", { headers: { Cookie: cookie } });
-    assertEquals(res.status, 200);
-    const body = await res.json();
-    assertEquals(body.length, 1);
-    assertEquals(body[0].id, neverContacted.id);
-  });
-
-  await t.step("validation: missing firstName rejected", async () => {
-    await resetDb();
-    const { cookie } = await registerUser("owner@example.com");
-    const res = await app.request("/api/contacts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({ lastName: "Doe" }),
-    });
-    assertEquals(res.status, 400);
-    const body = await res.json();
-    assertExists(body.message);
-  });
-
-  await t.step("update: null organization clears it", async () => {
-    await resetDb();
-    const { cookie } = await registerUser("owner@example.com");
-    const headers = { "Content-Type": "application/json", Cookie: cookie };
-    const org = await (await app.request("/api/organizations", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ name: "Acme" }),
-    })).json();
-    const contact = await (await createContact(cookie, { organizationId: org.id })).json();
-    assertEquals(contact.organizationId, org.id);
-
-    const res = await app.request(`/api/contacts/${contact.id}`, {
-      method: "PUT",
-      headers,
-      body: JSON.stringify({ organizationId: null }),
-    });
-    assertEquals(res.status, 200);
-    assertEquals((await res.json()).organizationId, null);
-  });
-
   await pool.end();
 });

@@ -61,7 +61,7 @@
   --secondary: #dfeae4;
   --secondary-foreground: #14231d;
   --muted: #dde8e2;
-  --muted-foreground: #475b52;
+  --muted-foreground: #3c4f46;
   --accent: #dfeae4;
   --accent-foreground: #14231d;
   --destructive: #b93a26;
@@ -86,7 +86,7 @@
   --tile: oklch(1 0 0 / 88%);
   --info: #1b7d56;
   --alert: #c8442f;
-  --alert-text: #a5321f;
+  --alert-text: #8f2a19;
   --chart-hot: #c8442f;
   --chart-warm: #c98500;
   --chart-cold: #2f74c0;
@@ -108,7 +108,7 @@
   --secondary: #2a3e36;
   --secondary-foreground: #eef4f1;
   --muted: #2a3e36;
-  --muted-foreground: #a9bcb3;
+  --muted-foreground: #bccdc5;
   --accent: #2f463d;
   --accent-foreground: #eef4f1;
   --destructive: #f08a76;
@@ -130,7 +130,7 @@
   --sidebar-ring: oklch(0.65 0.2 255);
   --panel: oklch(1 0 0 / 5%);
   --tile: oklch(1 0 0 / 8%);
-  --alert-text: #f3937f;
+  --alert-text: #f8ab9b;
   --chart-neutral: #738679;
   --page-from: #101a16;
   --page-to: #1b3d30;
@@ -138,6 +138,10 @@
 }
 
 @layer base {
+  /* One column that can shrink, so long content wraps instead of widening the page. */
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   * {
     @apply border-border outline-ring/50;
   }
