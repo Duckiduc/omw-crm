@@ -37,9 +37,10 @@ const FIELD_MAP: Record<string, string> = {
   isPrivate: "is_private",
 };
 
-export const ACTIVITY_FROM = `activities a LEFT JOIN contacts c ON c.id = a.contact_id
+const JOINS = `LEFT JOIN contacts c ON c.id = a.contact_id
   LEFT JOIN organizations o ON o.id = a.organization_id LEFT JOIN deals d ON d.id = a.deal_id
   LEFT JOIN users u ON u.id = a.assignee_id JOIN users au ON au.id = a.owner_id`;
+export const ACTIVITY_FROM = `activities a ${JOINS}`;
 export const activityColumns = (user: SessionUser) => `a.id, a.type, a.subject, a.description, a.due_date, a.end_at,
   a.completed, a.completed_at, a.direction, a.is_private, a.contact_id, a.organization_id, a.deal_id, a.owner_id,
   a.assignee_id, a.created_at, a.updated_at, trim(c.first_name || ' ' || c.last_name) AS contact_name,
@@ -64,8 +65,8 @@ activities.get("/", queryValidator(listActivitiesQuerySchema), async (c) => {
   if (dealId) where.push(`a.deal_id = ${params.add(dealId)}`);
   const { rows, pagination } = await paginate({
     select: activityColumns(user),
-    from: ACTIVITY_FROM,
-    countFrom: "activities a",
+    table: "activities a",
+    joins: JOINS,
     where,
     orderBy: completed
       ? "a.completed_at DESC, a.id DESC"

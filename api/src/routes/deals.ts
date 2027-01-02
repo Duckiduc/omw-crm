@@ -51,9 +51,10 @@ export const PROBABILITY = `(CASE s.kind WHEN 'won' THEN 100 WHEN 'lost' THEN 0
 export const NO_NEXT_STEP = `(s.kind = 'open' AND NOT EXISTS (
   SELECT 1 FROM activities n WHERE n.deal_id = d.id AND NOT n.completed AND n.due_date IS NOT NULL))`;
 
-const FROM = `deals d JOIN deal_stages s ON s.id = d.stage_id JOIN users u ON u.id = d.owner_id
+const JOINS = `JOIN deal_stages s ON s.id = d.stage_id JOIN users u ON u.id = d.owner_id
   LEFT JOIN contacts c ON c.id = d.contact_id LEFT JOIN organizations o ON o.id = d.organization_id
   LEFT JOIN lost_reasons lr ON lr.id = d.lost_reason_id`;
+const FROM = `deals d ${JOINS}`;
 const COLUMNS = `d.id, d.title, d.value, d.currency, d.stage_id, d.contact_id, d.organization_id,
   d.expected_close_date::text AS expected_close_date, d.probability, d.notes, d.owner_id, d.is_private, d.closed_at,
   d.lost_reason_id, d.created_at, d.updated_at, s.name AS stage_name, s.kind AS stage_kind,
@@ -227,8 +228,8 @@ deals.get("/", queryValidator(listDealsQuerySchema), async (c) => {
   if (stageId) where.push(`d.stage_id = ${params.add(stageId)}`);
   const { rows, pagination } = await paginate({
     select: columnsFor(user),
-    from: FROM,
-    countFrom: "deals d",
+    table: "deals d",
+    joins: JOINS,
     where,
     orderBy: "d.closed_at DESC NULLS FIRST, d.created_at DESC, d.id DESC",
     params,
@@ -237,6 +238,7 @@ deals.get("/", queryValidator(listDealsQuerySchema), async (c) => {
 });
 
 const BOARD_CARDS = 50;
+const BOARD_ORDER = "d.closed_at DESC NULLS FIRST, d.expected_close_date NULLS LAST, d.id DESC";
 
 /** One column per stage: totals for every deal in it, and the first cards. */
 deals.get("/board", queryValidator(boardQuerySchema), async (c) => {
@@ -253,10 +255,11 @@ deals.get("/board", queryValidator(boardQuerySchema), async (c) => {
     ),
     query<{ stage_id: number }>(
       `SELECT ${columnsFor(user)} FROM ${FROM}
-       JOIN (SELECT d.id, ROW_NUMBER() OVER (PARTITION BY d.stage_id
-           ORDER BY d.closed_at DESC NULLS FIRST, d.expected_close_date NULLS LAST, d.id DESC) AS position
-         FROM deals d WHERE ${where}) ranked ON ranked.id = d.id AND ranked.position <= ${BOARD_CARDS}
-       ORDER BY ranked.position`,
+       WHERE d.id IN (SELECT first.id FROM deal_stages column_stage CROSS JOIN LATERAL (
+         SELECT d.id FROM deals d WHERE d.stage_id = column_stage.id AND ${where}
+         ORDER BY ${BOARD_ORDER} LIMIT ${BOARD_CARDS}) first
+         WHERE column_stage.workspace_id = ${user.workspace_id} AND column_stage.archived_at IS NULL)
+       ORDER BY ${BOARD_ORDER}`,
       params.values,
     ),
   ]);

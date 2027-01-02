@@ -72,3 +72,13 @@ CREATE INDEX idx_contacts_phone_key ON contacts(phone_key);
 CREATE INDEX idx_organizations_email ON organizations(lower(email));
 CREATE INDEX idx_organizations_name_key ON organizations(search_text(name));
 CREATE INDEX idx_contacts_name_key ON contacts(search_text(first_name, last_name));
+
+-- Lists read one page in order instead of sorting everything.
+CREATE INDEX idx_activities_list ON activities(workspace_id, completed, due_date, completed_at DESC, id DESC);
+CREATE INDEX idx_activities_due ON activities(workspace_id, due_date, id) WHERE NOT completed;
+CREATE INDEX idx_activities_recent ON activities(workspace_id, completed_at DESC, id DESC) WHERE completed;
+CREATE INDEX idx_activities_person ON activities((COALESCE(assignee_id, owner_id)));
+CREATE INDEX idx_activities_exchanges ON activities(organization_id, completed_at DESC)
+  WHERE completed AND type IN ('call', 'email', 'meeting');
+CREATE INDEX idx_deals_list ON deals(workspace_id, closed_at DESC, created_at DESC, id DESC);
+CREATE INDEX idx_deals_board ON deals(stage_id, closed_at DESC, expected_close_date, id DESC);

@@ -16,7 +16,7 @@ import {
 } from "../utils/access.ts";
 import { badRequest } from "../utils/errors.ts";
 import { EXCHANGE, type HistoryColumn, historySql } from "../utils/history.ts";
-import { matches, Params, scopeSchema } from "../utils/list.ts";
+import { countOf, matches, Params, scopeSchema } from "../utils/list.ts";
 import { queryValidator } from "../utils/validate.ts";
 import { ACTIVITY_FROM, activityColumns } from "./activities.ts";
 import { NO_NEXT_STEP, PROBABILITY } from "./deals.ts";
@@ -30,20 +30,24 @@ const LIMIT = 50;
 
 // ------------------------------------------------------------------ my day
 export async function loadMyDay(user: SessionUser, scope: ListScope = "me") {
-  const day = "(a.due_date AT TIME ZONE $1)::date";
   const today = "(NOW() AT TIME ZONE $1)::date";
+  // Compared with the column as it is, so its index can be used.
+  const midnight = (days: number) => `((${today} + ${days})::timestamp AT TIME ZONE $1)`;
   const timezone = [user.workspace.timezone];
   const mine = `NOT a.completed AND ${inScope(user, scope, "a.assignee_id")} AND ${visibleActivities(user)}`;
-  const activities = (condition: string) =>
-    query<Record<string, unknown> & { total: number }>(
-      `SELECT ${activityColumns(user)}, COUNT(*) OVER ()::int AS total FROM ${ACTIVITY_FROM}
-       WHERE ${mine} AND ${condition} ORDER BY a.due_date, a.id LIMIT ${LIMIT}`,
+  const activities = (condition: string) => {
+    const chosen = `activities a WHERE ${mine} AND ${condition}`;
+    return query<Record<string, unknown> & { total: number }>(
+      `SELECT ${activityColumns(user)}, ${countOf(chosen)} AS total FROM ${ACTIVITY_FROM}
+       WHERE a.id IN (SELECT a.id FROM ${chosen} ORDER BY a.due_date, a.id LIMIT ${LIMIT})
+       ORDER BY a.due_date, a.id`,
       timezone,
     );
+  };
 
   const [overdue, dueToday, noNextStep, contactAgain, figures] = await Promise.all([
-    activities(`${day} < ${today}`),
-    activities(`${day} = ${today}`),
+    activities(`a.due_date < ${midnight(0)}`),
+    activities(`a.due_date >= ${midnight(0)} AND a.due_date < ${midnight(1)}`),
     query<Record<string, unknown> & { total: number }>(
       `SELECT d.id, d.title, d.value::float8 AS value, d.currency, d.expected_close_date::text AS expected_close_date,
          s.name AS stage_name, o.name AS organization_name, d.organization_id, d.contact_id,

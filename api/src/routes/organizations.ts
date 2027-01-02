@@ -98,8 +98,8 @@ organizations.get("/", queryValidator(listOrganizationsQuerySchema), async (c) =
       (SELECT COUNT(*) FROM deals d WHERE d.organization_id = o.id AND ${visibleDeals(user)}) AS deal_count,
       (SELECT MAX(a.completed_at) FROM activities a
         WHERE a.organization_id = o.id AND a.completed AND a.type IN ${EXCHANGE}) AS last_exchange_at`,
-    from: "organizations o JOIN users u ON u.id = o.owner_id",
-    countFrom: "organizations o",
+    table: "organizations o",
+    joins: "JOIN users u ON u.id = o.owner_id",
     where,
     orderBy: search ? "o.name, o.id" : "o.created_at DESC, o.id DESC",
     params,
@@ -149,7 +149,8 @@ organizations.get("/:id", async (c) => {
        FROM contacts c
        LEFT JOIN LATERAL (SELECT * FROM contact_employments e WHERE e.contact_id = c.id AND e.organization_id = $1
          ORDER BY e.ended_on DESC NULLS FIRST, e.id DESC LIMIT 1) e ON TRUE
-       WHERE (c.organization_id = $1 OR e.id IS NOT NULL) AND ${visibleContacts(user)}
+       WHERE c.id IN (SELECT id FROM contacts WHERE organization_id = $1
+           UNION SELECT contact_id FROM contact_employments WHERE organization_id = $1) AND ${visibleContacts(user)}
        ORDER BY former, c.last_name, c.first_name LIMIT 200`,
       [org.id],
     ),

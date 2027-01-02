@@ -82,7 +82,7 @@ admin.get("/users", queryValidator(listUsersQuerySchema), async (c) => {
     );
   }
   const { rows, pagination } = await paginate<MemberRow>(
-    { select: MEMBER_COLUMNS, from: MEMBER_FROM, where, orderBy: "u.last_name, u.first_name, u.id", params },
+    { select: MEMBER_COLUMNS, table: MEMBER_FROM, joins: "", where, orderBy: "u.last_name, u.first_name, u.id", params },
     page,
   );
   return c.json({ users: rows.map(toDto), pagination });
@@ -466,7 +466,8 @@ admin.get("/audit", queryValidator(auditQuerySchema), async (c) => {
   const { rows, pagination } = await paginate<Record<string, unknown>>({
     select: `l.id::text AS id, l.action, l.entity_type, l.entity_id, l.old_value, l.new_value, l.created_at,
       u.first_name || ' ' || u.last_name AS user_name`,
-    from: "audit_log l LEFT JOIN users u ON u.id = l.user_id",
+    table: "audit_log l",
+    joins: "LEFT JOIN users u ON u.id = l.user_id",
     where,
     orderBy: "l.created_at DESC, l.id DESC",
     params,

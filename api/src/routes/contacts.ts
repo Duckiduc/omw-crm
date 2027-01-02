@@ -56,7 +56,8 @@ type Listed = ContactRow & {
   phone_permission?: string;
 };
 
-const FROM = `contacts c LEFT JOIN organizations o ON o.id = c.organization_id JOIN users u ON u.id = c.owner_id`;
+const JOINS = `LEFT JOIN organizations o ON o.id = c.organization_id JOIN users u ON u.id = c.owner_id`;
+const FROM = `contacts c ${JOINS}`;
 const columnsFor = (user: SessionUser) => `c.*, o.name AS organization_name,
   u.first_name || ' ' || u.last_name AS owner_name, ${contactEditable(user)} AS can_edit,
   contact_permission(c.id, c.audience, 'email') AS email_permission,
@@ -134,8 +135,8 @@ contacts.get("/", queryValidator(listContactsQuerySchema), async (c) => {
   const params = new Params();
   const { rows, pagination } = await paginate<Listed>({
     select: columnsFor(user),
-    from: FROM,
-    countFrom: "contacts c",
+    table: "contacts c",
+    joins: JOINS,
     where: conditions(user, filters, params),
     orderBy: filters.search ? "c.last_name, c.first_name, c.id" : "c.created_at DESC, c.id DESC",
     params,

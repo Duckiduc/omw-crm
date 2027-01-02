@@ -47,6 +47,9 @@ export function formatRelative(value: string): string {
 export const formatNumber = (value: number, options?: Intl.NumberFormatOptions) =>
   new Intl.NumberFormat(locale(), options).format(value);
 
+/** Totals of long lists. The API stops counting at 10,000. */
+export const formatCount = (value: number) => formatNumber(value) + (value >= 10_000 ? "+" : "");
+
 export function formatMoney(value: number | string, currency: string, compact = false): string {
   const amount = Number(value);
   const options: Intl.NumberFormatOptions = compact && Math.abs(amount) >= 10_000

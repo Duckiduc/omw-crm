@@ -13,7 +13,7 @@ import { useUser } from "@/hooks/useAuth";
 import { useDebounced, useLoad } from "@/hooks/useData";
 import { useEditor } from "@/hooks/useEditor";
 import { useFilters } from "@/hooks/useFilters";
-import { formatNumber, formatRelative } from "@/lib/format";
+import { formatCount, formatRelative } from "@/lib/format";
 import type { Organization, Pagination, Scope } from "@/lib/types";
 
 export default function OrganizationsPage() {
@@ -30,7 +30,7 @@ export default function OrganizationsPage() {
 
   return (
     <div className="grid gap-6">
-      <PageHeader over={load.data && t("organization.count", { count: load.data.pagination.total, value: formatNumber(load.data.pagination.total) })} title={t("nav.organizations")}>
+      <PageHeader over={load.data && t("organization.count", { count: load.data.pagination.total, value: formatCount(load.data.pagination.total) })} title={t("nav.organizations")}>
         {canWrite && (
           <>
             <Button variant="outline" onClick={() => setImporting(true)}>

@@ -16,24 +16,39 @@ export class Params {
   };
 }
 
-/** Runs a page of a list and its total. `from` is everything between FROM and ORDER BY. */
+/**
+ * SQL: how many rows there are, up to MAX_COUNT. Counting hundreds of thousands
+ * for every page shown would keep the database busy for a number nobody needs.
+ * The web app shows the maximum as "10,000+".
+ */
+const MAX_COUNT = 10_000;
+export const countOf = (rows: string) => `(SELECT COUNT(*)::int FROM (SELECT 1 FROM ${rows} LIMIT ${MAX_COUNT}) counted)`;
+
+/**
+ * Runs a page of a list and its total. `table` holds the records, such as
+ * "deals d", and is all that `where` and `orderBy` may refer to. `joins` adds
+ * what is shown with them, and only for the page: joining everything first
+ * takes seconds in a large base.
+ */
 export async function paginate<T>(
-  parts: { select: string; from: string; where: string[]; orderBy: string; params: Params; countFrom?: string },
+  parts: { select: string; table: string; joins: string; where: string[]; orderBy: string; params: Params },
   { page = 1, limit = 20 }: { page?: number; limit?: number },
 ) {
   const where = parts.where.length ? `WHERE ${parts.where.join(" AND ")}` : "";
+  const id = `${parts.table.split(" ")[1]}.id`;
   const countValues = [...parts.params.values];
   const limitParam = parts.params.add(limit);
   const offsetParam = parts.params.add((page - 1) * limit);
-  const [[{ count }], rows] = await Promise.all([
-    query<{ count: bigint }>(`SELECT COUNT(*) AS count FROM ${parts.countFrom ?? parts.from} ${where}`, countValues),
+  const [[{ count: total }], rows] = await Promise.all([
+    query<{ count: number }>(`SELECT ${countOf(`${parts.table} ${where}`)} AS count`, countValues),
     query<T>(
-      `SELECT ${parts.select} FROM ${parts.from} ${where}
-       ORDER BY ${parts.orderBy} LIMIT ${limitParam} OFFSET ${offsetParam}`,
+      `SELECT ${parts.select} FROM ${parts.table} ${parts.joins}
+       WHERE ${id} IN (SELECT ${id} FROM ${parts.table} ${where}
+         ORDER BY ${parts.orderBy} LIMIT ${limitParam} OFFSET ${offsetParam})
+       ORDER BY ${parts.orderBy}`,
       parts.params.values,
     ),
   ]);
-  const total = Number(count);
   const totalPages = Math.ceil(total / limit);
   return {
     rows,

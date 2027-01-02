@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { errorText, type Loaded } from "@/hooks/useData";
+import { formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export function PageHeader({ over, title, children }: { over?: ReactNode; title: string; children?: ReactNode }) {
@@ -37,7 +38,7 @@ export function Section({
         <div className="mb-4 flex min-h-7 flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">
             {title}
-            {count !== undefined && <span className="text-muted-foreground ml-2 text-base font-normal">{count}</span>}
+            {count !== undefined && <span className="text-muted-foreground ml-2 text-base font-normal">{formatCount(count)}</span>}
           </h2>
           {action}
         </div>

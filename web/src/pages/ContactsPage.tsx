@@ -18,7 +18,7 @@ import { useDebounced, useLoad } from "@/hooks/useData";
 import { useEditor } from "@/hooks/useEditor";
 import { useFilters } from "@/hooks/useFilters";
 import { apiUrl } from "@/lib/api";
-import { formatNumber, formatRelative } from "@/lib/format";
+import { formatCount, formatRelative } from "@/lib/format";
 import type { Contact, Pagination, Scope } from "@/lib/types";
 import { ReachButtons } from "./OrganizationPage";
 
@@ -42,7 +42,7 @@ export default function ContactsPage() {
 
   return (
     <div className="grid gap-6">
-      <PageHeader over={load.data && t("contact.count", { count: load.data.pagination.total, value: formatNumber(load.data.pagination.total) })} title={t("nav.contacts")}>
+      <PageHeader over={load.data && t("contact.count", { count: load.data.pagination.total, value: formatCount(load.data.pagination.total) })} title={t("nav.contacts")}>
         {canExport && filters.reachableBy && (
           <a href={apiUrl("/contacts/export", query)} className={buttonVariants({ variant: "outline" })}>
             <Download />
