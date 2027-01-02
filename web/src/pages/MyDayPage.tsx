@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { Building2, CalendarPlus, FlaskConical, Upload } from "lucide-react";
+import { Building2, CalendarPlus, FlaskConical, Plus, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { Board, type BoardColumn } from "@/components/dashboard/Board";
+import { NotchedSection } from "@/components/dashboard/NotchedSection";
+import { RecentPeople, recentPeopleWidth, type RecentPerson } from "@/components/dashboard/RecentPeople";
 import { ImportDialog } from "@/components/ImportDialog";
 import { DataState, EmptyState, PageHeader, Section, Tile } from "@/components/Page";
 import { useStoredView } from "@/components/PageControls";
@@ -59,6 +61,7 @@ function WorkDay() {
   const { edit } = useEditor();
   const [scope, setScope] = useStoredView<Scope>("my-day-scope", ["me", "team", "all"]);
   const load = useLoad<MyDay>("/my-day", { scope });
+  const people = useLoad<{ people: RecentPerson[] }>("/recent-people", { scope }).data?.people ?? [];
   const empty = useLoad<{ pagination: { total: number } }>(user.role === "admin" ? "/organizations" : null, { limit: 1 });
   const canWrite = user.role !== "reader";
 
@@ -72,17 +75,38 @@ function WorkDay() {
         {(day) => (
           <>
             {day.figures.length > 0 && (
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-                <Tile label={t("myDay.openDeals")} detail={t("deal.count", { count: sum(day.figures, "open_count") })}>
-                  {totals(day, "open_value")}
-                </Tile>
-                <Tile label={t("myDay.forecast")} detail={t("myDay.forecastDetail")}>
-                  {totals(day, "month_forecast")}
-                </Tile>
-                <Tile label={t("myDay.won")} detail={t("myDay.wonDetail")}>
-                  {totals(day, "month_won")}
-                </Tile>
-              </div>
+              <NotchedSection
+                title={t("nav.deals")}
+                notch={people.length > 0 && <RecentPeople people={people} />}
+                notchWidth={recentPeopleWidth(people.length)}
+                action={
+                  canWrite && (
+                    <Button variant="outline" onClick={() => edit("deal")}>
+                      <Plus />
+                      {t("deal.add")}
+                    </Button>
+                  )
+                }
+              >
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+                  <Tile label={t("myDay.openDeals")} detail={t("deal.count", { count: sum(day.figures, "open_count") })}>
+                    {totals(day, "open_value")}
+                  </Tile>
+                  <Tile label={t("myDay.forecast")} detail={t("myDay.forecastDetail")}>
+                    {totals(day, "month_forecast")}
+                  </Tile>
+                  <Tile label={t("myDay.won")} detail={t("myDay.wonDetail")}>
+                    {totals(day, "month_won")}
+                  </Tile>
+                </div>
+              </NotchedSection>
+            )}
+            {day.figures.length === 0 && people.length > 0 && (
+              <Section title={t("myDay.recentPeople")}>
+                <div className="-m-1 overflow-x-auto p-1">
+                  <RecentPeople people={people} />
+                </div>
+              </Section>
             )}
             <div className="grid items-start gap-6 xl:grid-cols-2">
               <div className="grid gap-6">
@@ -268,6 +292,8 @@ function PersonalDay() {
   const checkIns = useLoad<Contact[]>("/contacts/overdue-check-ins");
   const dates = useLoad<UpcomingDate[]>("/contact-important-dates/upcoming");
   const day = useLoad<MyDay>("/my-day", { scope: "me" });
+  const people = useLoad<{ people: RecentPerson[] }>("/recent-people", { category: "personal" }).data?.people ?? [];
+  const { edit } = useEditor();
   const ready = checkIns.data && dates.data && day.data;
   const columns: BoardColumn[] | null = ready
     ? [
@@ -322,9 +348,21 @@ function PersonalDay() {
   return (
     <div className="grid gap-6">
       <PageHeader over={t("myDay.hello", { name: user.firstName, date: formatDay(new Date()) })} title={t("nav.myDay")} />
-      <Section>
+      <NotchedSection
+        title={t("nav.contacts")}
+        notch={people.length > 0 && <RecentPeople people={people} />}
+        notchWidth={recentPeopleWidth(people.length)}
+        action={
+          user.role !== "reader" && (
+            <Button variant="outline" onClick={() => edit("contact")}>
+              <Plus />
+              {t("contact.add")}
+            </Button>
+          )
+        }
+      >
         <Board columns={columns} linkCaption={t("personal.linkCaption")} />
-      </Section>
+      </NotchedSection>
     </div>
   );
 }

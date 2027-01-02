@@ -12,6 +12,7 @@
 
 **My day** is the page to open in the morning:
 
+- **The faces at the top**: the people you last had a call, email or meeting with. The number is what is left to do with them, in red when something is late.
 - **Overdue** and **Today**: what you planned.
 - **Deals with nothing planned**: decide the next step, or close them.
 - **To contact again**: customers you haven't spoken with for 90 days. An administrator can change that number.

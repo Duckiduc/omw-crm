@@ -497,6 +497,8 @@
     "forecastDetail": "amount × probability",
     "hello": "Hello {{name}}, {{date}}",
     "lastExchange": "Last exchange {{when}}",
+    "leftToDo_one": "{{count}} thing to do",
+    "leftToDo_other": "{{count}} things to do",
     "noNextStep": "Deals with nothing planned",
     "noOverdue": "Nothing is late.",
     "noToday": "Nothing planned today.",
@@ -504,6 +506,8 @@
     "noneToContact_other": "Every customer had an exchange in the last {{count}} days.",
     "openDeals": "Open deals",
     "overdue": "Overdue",
+    "recentPeople": "Recently in touch",
+    "someLate": "overdue",
     "today": "Today",
     "won": "Won this month",
     "wonDetail": "full amount"

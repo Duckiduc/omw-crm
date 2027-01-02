@@ -9,6 +9,7 @@ The first public version. The app is now one shared customer base for a whole co
 - One workspace for the company, with administrators, managers, members and readers, and optional teams.
 - Pages for companies and deals, with every call, email, meeting, note and file in one history.
 - My day: what is late, what is planned, deals with nothing planned, and customers to contact again. Also as a morning email.
+- The people you last spoke with, at the top of My day, with what is left to do with each.
 - French and English, amounts in euros, and company details filled in from the French public register.
 - Import from Excel, CSV and vCard, with a way back for 7 days. Duplicate warnings, merging, and a full export.
 - Data protection: where data comes from, who objected to what, people kept too long, and erasure.

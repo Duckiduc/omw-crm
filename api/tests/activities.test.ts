@@ -88,5 +88,47 @@ Deno.test("my day", async () => {
   await user.post("/activities", { type: "call", subject: "x", completed: true, organizationId: org.id });
   assertEquals((await user.get("/my-day")).body.contactAgain.total, 0);
   assertEquals((await user.get("/my-day?scope=all")).body.overdue.total, 2);
+});
+
+Deno.test("recent people", async () => {
+  await resetDb();
+  const [user, other, admin] = [await createUser("a@x.fr"), await createUser("b@x.fr"), await createUser("c@x.fr", "admin")];
+  const contact = async (owner: typeof user, lastName: string, more = {}) =>
+    (await owner.post("/contacts", { lastName, email: `${lastName}@x.fr`, ...more })).body.id as number;
+  const spoke = (owner: typeof user, contactId: number, day: string, more = {}) =>
+    owner.post("/activities", { type: "call", subject: "x", completed: true, completedAt: `2026-01-${day}T10:00:00Z`, contactId, ...more });
+  const names = async (who: typeof user, search = "") =>
+    (await who.get(`/recent-people${search}`)).body.people.map((p: { name: string }) => p.name);
+  assertEquals((await client().get("/recent-people")).status, 401);
+  assertEquals(await names(user), []);
+
+  const [first, second, noted, theirs] = [
+    await contact(user, "First"),
+    await contact(user, "Second"),
+    await contact(user, "Noted"),
+    await contact(other, "Theirs"),
+  ];
+  await spoke(user, first, "01");
+  await spoke(user, second, "02");
+  await spoke(user, first, "03");
+  await spoke(other, theirs, "04");
+  await user.post("/activities", { type: "note", description: "x", contactId: noted });
+  assertEquals(await names(user), ["First", "Second"]);
+  assertEquals(await names(user, "?scope=all"), ["Theirs", "First", "Second"]);
+
+  await user.post("/activities", { type: "task", subject: "Late", dueDate: "2020-01-01T10:00:00Z", contactId: first });
+  await user.post("/activities", { type: "task", subject: "Later", dueDate: "2099-01-01T10:00:00Z", contactId: second });
+  const { people } = (await user.get("/recent-people")).body;
+  assertEquals(people.map((p: { openCount: number; overdue: boolean }) => [p.openCount, p.overdue]), [[1, true], [1, false]]);
+
+  // People at a private company stay hidden from colleagues, and personal contacts from everyone.
+  const secret = (await other.post("/organizations", { name: "Secret", isPrivate: true })).body.id;
+  await spoke(other, await contact(other, "Hidden", { organizationId: secret }), "05");
+  const friend = await contact(other, "Friend", { category: "personal" });
+  await other.patch(`/contacts/${friend}/log-contact`);
+  assertEquals(await names(user, "?scope=all"), ["Theirs", "First", "Second"]);
+  assertEquals(await names(other, "?scope=all"), ["Hidden", "Theirs", "First", "Second"]);
+  assertEquals(await names(other, "?category=personal"), ["Friend"]);
+  assertEquals(await names(admin, "?category=personal&scope=all"), []);
   await pool.end();
 });

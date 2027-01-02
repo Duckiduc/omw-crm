@@ -497,6 +497,8 @@
     "forecastDetail": "montant × probabilité",
     "hello": "Bonjour {{name}}, {{date}}",
     "lastExchange": "Dernier échange {{when}}",
+    "leftToDo_one": "{{count}} chose à faire",
+    "leftToDo_other": "{{count}} choses à faire",
     "noNextStep": "Affaires sans prochaine étape",
     "noOverdue": "Rien en retard.",
     "noToday": "Rien de prévu aujourd’hui.",
@@ -504,6 +506,8 @@
     "noneToContact_other": "Tous les clients ont eu un échange dans les {{count}} derniers jours.",
     "openDeals": "Affaires en cours",
     "overdue": "En retard",
+    "recentPeople": "Derniers échanges",
+    "someLate": "en retard",
     "today": "Aujourd’hui",
     "won": "Gagné ce mois-ci",
     "wonDetail": "montant total"

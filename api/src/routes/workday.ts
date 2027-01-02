@@ -24,7 +24,7 @@ import { NO_NEXT_STEP, PROBABILITY } from "./deals.ts";
 /** Reads that cut across records: My day, the shared history and the search box. */
 const workday = new Hono<{ Variables: AppVariables }>();
 // Mounted at /api itself, so only these paths are claimed.
-for (const path of ["/my-day", "/history", "/search"]) workday.use(path, authenticateToken);
+for (const path of ["/my-day", "/recent-people", "/history", "/search"]) workday.use(path, authenticateToken);
 
 const LIMIT = 50;
 
@@ -95,6 +95,46 @@ export async function loadMyDay(user: SessionUser, scope: ListScope = "me") {
 
 workday.get("/my-day", queryValidator(z.object({ scope: scopeSchema })), async (c) => {
   return c.json(await loadMyDay(c.get("user"), c.req.valid("query").scope));
+});
+
+// ----------------------------------------------------------- recent people
+const RECENT_PEOPLE = 8;
+/** Exchanges read to find them, as several are often with the same person. */
+const RECENT_EXCHANGES = 200;
+
+const recentPeopleSchema = z.object({
+  scope: scopeSchema,
+  category: z.enum(["professional", "personal"]).default("professional"),
+});
+
+/** The contacts last spoken with, and what is left to do with each. */
+workday.get("/recent-people", queryValidator(recentPeopleSchema), async (c) => {
+  const user = c.get("user");
+  const { scope = "me", category } = c.req.valid("query");
+  // Someone's own contacts are few, and can be marked as contacted without an activity.
+  const latest = category === "personal"
+    ? `SELECT c.id, c.last_contacted_at AS at FROM contacts c
+       WHERE c.owner_id = ${user.id} AND c.category = 'personal' AND c.last_contacted_at IS NOT NULL
+         AND ${visibleContacts(user)}`
+    : `SELECT e.id, MAX(e.at) AS at FROM (
+         SELECT c.id, a.completed_at AS at FROM activities a JOIN contacts c ON c.id = a.contact_id
+         WHERE a.completed AND a.type IN ${EXCHANGE} AND c.category = 'professional'
+           AND ${inScope(user, scope, "COALESCE(a.assignee_id, a.owner_id)")}
+           AND ${visibleActivities(user)} AND ${visibleContacts(user)}
+         ORDER BY a.completed_at DESC LIMIT ${RECENT_EXCHANGES}) e GROUP BY e.id`;
+  const people = await query(
+    `SELECT c.id, trim(c.first_name || ' ' || c.last_name) AS name, c.photo_url AS "photoUrl",
+       o.name AS "organizationName", latest.at AS "lastExchangeAt", todo.count AS "openCount", todo.overdue
+     FROM (SELECT * FROM (${latest}) l ORDER BY l.at DESC, l.id LIMIT ${RECENT_PEOPLE}) latest
+     JOIN contacts c ON c.id = latest.id LEFT JOIN organizations o ON o.id = c.organization_id
+     CROSS JOIN LATERAL (
+       SELECT COUNT(*)::int AS count,
+         COALESCE(BOOL_OR(a.due_date < (NOW() AT TIME ZONE $1)::date::timestamp AT TIME ZONE $1), FALSE) AS overdue
+       FROM activities a WHERE a.contact_id = c.id AND NOT a.completed AND ${visibleActivities(user)}) todo
+     ORDER BY latest.at DESC, c.id`,
+    [user.workspace.timezone],
+  );
+  return c.json({ people });
 });
 
 // ----------------------------------------------------------------- history

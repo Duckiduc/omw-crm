@@ -12,6 +12,7 @@
 
 **Ma journée** est la page à ouvrir le matin :
 
+- **Les visages en haut** : les dernières personnes avec qui vous avez eu un appel, un e-mail ou un rendez-vous. Le nombre indique ce qu'il reste à faire avec elles, en rouge si quelque chose est en retard.
 - **En retard** et **Aujourd'hui** : ce que vous avez planifié.
 - **Affaires sans prochaine étape** : décidez de la suite, ou clôturez-les.
 - **À recontacter** : les clients sans échange depuis 90 jours. Un administrateur peut changer ce nombre.
